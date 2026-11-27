@@ -167,6 +167,10 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   library cannot be imported, preflight refuses to run unless
   `reporting.allow_unscanned_report: true`, and `report.json` then records
   `"content_scanning": false`. Report and artifacts are written owner-only.
+  Findings may carry an optional `taxonomy` list of AI risk IDs (OWASP LLM
+  Top 10 `OWASP-LLM01`, OWASP Agentic Top 10 `ASI01`, MITRE ATLAS
+  `AML.T0051`); `report.json` indexes tagged findings by ID under `taxonomy`,
+  with each ID's framework and name. Unknown IDs are kept as given.
 - **infrastructure, webapp, automation** — still stubs; see below.
 
 Approval rules: actions within standing permissions pass (or prompt, if

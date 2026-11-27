@@ -11,6 +11,7 @@ from ..approval import ApprovalGate
 from ..config import EngagementConfig
 from ..evidence import EvidenceStore
 from ..scope import ScopeGuard
+from ..taxonomy import normalize_taxonomy
 
 Confidence = Literal["confirmed", "lead", "inconclusive"]
 
@@ -22,12 +23,16 @@ class Finding:
     title: str
     confidence: Confidence = "lead"
     evidence: dict[str, Any] = field(default_factory=dict)
+    #: Optional AI risk taxonomy IDs, e.g. ``["OWASP-LLM01", "ASI01", "AML.T0051"]``.
+    #: Spellings are normalized and unknown IDs are kept; see ``security_agent.taxonomy``.
+    taxonomy: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.confidence not in get_args(Confidence):
             raise ValueError(
                 f"confidence must be one of {get_args(Confidence)}, got {self.confidence!r}"
             )
+        self.taxonomy = normalize_taxonomy(self.taxonomy)
 
 
 class Component(ABC):

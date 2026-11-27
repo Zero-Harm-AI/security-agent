@@ -15,6 +15,9 @@ preflight refuses to run in that state unless the engagement sets
 ``reporting.allow_unscanned_report: true``, and ``report.json`` records
 ``"content_scanning": false``.
 
+``report.json`` groups findings by confidence and also indexes them by AI risk
+taxonomy ID (``Finding.taxonomy``; see ``security_agent.taxonomy``).
+
 Raw tool output (e.g. nmap XML) is saved next to the report as an artifact. It
 is evidence and is kept verbatim; treat the evidence directory as sensitive.
 """
@@ -28,6 +31,8 @@ from dataclasses import asdict
 from logging import Logger
 from pathlib import Path
 from typing import Any
+
+from .taxonomy import describe, framework_of
 
 # --- Optional content-scanning backend: zero-harm-ai-detectors ---------------
 try:
@@ -153,10 +158,32 @@ class EvidenceStore:
             "counts": {k: len(v) for k, v in by_confidence.items()},
             "content_scanning": self.content_scanning_enabled,
             "findings": by_confidence,
+            "taxonomy": group_by_taxonomy(records),
         }
         path = self._dir / "report.json"
         _write_private(path, json.dumps(report, indent=2, sort_keys=True, default=str))
         return path
+
+
+def group_by_taxonomy(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Index redacted finding records by taxonomy ID for ``report.json``.
+
+    Each entry names the framework and (when known) the risk, and lists a short
+    reference to every finding tagged with it. A finding with several IDs
+    appears under each; findings without a taxonomy are not listed here.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    for r in records:
+        for tax_id in r.get("taxonomy") or []:
+            group = groups.setdefault(str(tax_id), {
+                "framework": framework_of(str(tax_id)),
+                "name": describe(str(tax_id)),
+                "findings": [],
+            })
+            group["findings"].append({k: r.get(k) for k in ("phase", "target", "title", "confidence")})
+    for group in groups.values():
+        group["count"] = len(group["findings"])
+    return dict(sorted(groups.items()))
 
 
 def _write_private(path: Path, content: str) -> None:
