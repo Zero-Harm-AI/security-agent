@@ -31,6 +31,16 @@ from .config import ConfigError, EngagementConfig
 from .evidence import EvidenceStore, detectors_available
 from .scope import Resolver, ScopeError, ScopeGuard, resolve_host
 from .status import StatusLogHandler, StatusServer, StatusTracker
+from .tools import ToolStatus, check_tools, format_tool_table, tool_problems
+
+#: Workflow phases in run order. Reporting always runs last.
+PHASES = (
+    DiscoveryComponent,
+    InfrastructureComponent,
+    WebAppComponent,
+    AutomationComponent,
+    ReportingComponent,
+)
 
 
 class Agent:
@@ -58,14 +68,9 @@ class Agent:
             config.require_human_approval, auto_yes=auto_approve, logger=self.logger
         )
         deps = (self.scope, self.approval, self.config, self.logger, self.evidence)
-        self.reporting = ReportingComponent(*deps)
-        self.components = [
-            DiscoveryComponent(*deps),
-            InfrastructureComponent(*deps),
-            WebAppComponent(*deps),
-            AutomationComponent(*deps),
-            self.reporting,
-        ]
+        self.components = [phase(*deps) for phase in PHASES]
+        self.reporting = self.components[-1]
+        self.tool_statuses: list[ToolStatus] = []
 
     @property
     def phase_names(self) -> list[str]:
@@ -82,10 +87,28 @@ class Agent:
         self.status = tracker
         self.logger.addHandler(StatusLogHandler(tracker))
 
-    def preflight(self, now: datetime | None = None) -> tuple[list[str], list[str]]:
+    def check_tools(self, *, strict: bool = False) -> tuple[list[str], list[str]]:
+        """Look up the phases' external tools, log the table, and return
+        ``(blocking problems, warnings)``.
+
+        Missing tools block only when listed in the config's ``required_tools``
+        or when ``strict`` is set; otherwise the phase records an inconclusive
+        finding when it runs. The statuses are kept on ``self.tool_statuses``.
+        """
+        self.tool_statuses = check_tools(
+            self.components, required=self.config.required_tools, strict=strict
+        )
+        for line in format_tool_table(self.tool_statuses).splitlines():
+            self.logger.info("preflight: %s", line)
+        return tool_problems(self.tool_statuses)
+
+    def preflight(
+        self, now: datetime | None = None, *, strict: bool = False
+    ) -> tuple[list[str], list[str]]:
         """Return ``(blocking problems, warnings)`` before any phase runs."""
         problems = self.config.validate()
-        warnings: list[str] = []
+        problems_tools, warnings = self.check_tools(strict=strict)
+        problems.extend(problems_tools)
         if problems:  # The checks below assume a well-formed scope.
             return problems, warnings
 
@@ -172,6 +195,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Validate config and scope, then exit without running phases.",
     )
     parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Check only that the external tools the phases need (e.g. nmap) are on "
+             "PATH, print a found/missing table, and exit. Works without a config.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Treat every tool a phase needs as required: refuse to run (exit 1) if "
+             "any is missing, instead of warning and recording inconclusive findings.",
+    )
+    parser.add_argument(
         "--auto-approve",
         action="store_true",
         help="Approve actions beyond standing permissions without prompting (use "
@@ -202,6 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.check:
+        return _check_only(args.config, strict=args.strict)
+
     if not Path(args.config).exists():
         print(f"Config not found: {args.config}", file=sys.stderr)
         print("Copy config/engagement.example.yaml and fill it in.", file=sys.stderr)
@@ -214,7 +252,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     agent = Agent(config, auto_approve=args.auto_approve)
 
-    problems, warnings = agent.preflight()
+    problems, warnings = agent.preflight(strict=args.strict)
+    print(format_tool_table(agent.tool_statuses))
     for w in warnings:
         print(f"Warning: {w}", file=sys.stderr)
     if problems:
@@ -247,6 +286,32 @@ def main(argv: list[str] | None = None) -> int:
         if server is not None:
             _serve_until_interrupt(server)
     return exit_code
+
+
+def _check_only(config_path: str, *, strict: bool) -> int:
+    """``--check``: report the tool table and exit; touch nothing else.
+
+    Reads ``required_tools`` from the config when it exists, but does not
+    validate scope, resolve DNS, or create the evidence directory, so it is
+    safe to run on a fresh install.
+    """
+    required: list[str] = []
+    if Path(config_path).exists():
+        try:
+            required = EngagementConfig.load(config_path).required_tools
+        except ConfigError as exc:
+            print(f"Invalid config: {exc}", file=sys.stderr)
+            return 1
+    else:
+        print(f"Config not found ({config_path}); checking the phases' tools only.", file=sys.stderr)
+    statuses = check_tools(PHASES, required=required, strict=strict)
+    print(format_tool_table(statuses))
+    problems, warnings = tool_problems(statuses)
+    for w in warnings:
+        print(f"Warning: {w}", file=sys.stderr)
+    for p in problems:
+        print(f"Missing: {p}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 def _serve_until_interrupt(server: StatusServer) -> None:

@@ -2,8 +2,8 @@
 
 Each component receives the ScopeGuard, ApprovalGate, config, logger, and
 EvidenceStore, and exposes a single ``run`` method that returns a list of
-findings. ``discovery`` and ``reporting`` are implemented; ``infrastructure``,
-``webapp``, and ``automation`` are still stubs that raise NotImplementedError.
+findings. ``discovery``, ``infrastructure``, and ``reporting`` are implemented;
+``webapp`` and ``automation`` are still stubs that raise NotImplementedError.
 """
 
 from .automation import AutomationComponent

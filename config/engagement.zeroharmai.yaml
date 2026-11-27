@@ -1,0 +1,27 @@
+# Engagement: authorized scan of Zero Harm AI's own website.
+# Fill authorization_ref with your real written-authorization reference.
+
+engagement:
+  name: "zeroharmai-web-scan"
+  authorized_by: "Dzung (site owner, Zero Harm AI)"
+  authorization_ref: "owner-self-authorized"   # replace with a ticket/doc ref if you have one
+
+scope:
+  domains: ["www.zeroharmai.com"]   # only this host may be touched
+  ip_ranges: []
+  excluded: []
+  time_windows: []
+  rate_limit_rps: 5
+
+permissions:
+  active_scanning: false       # port scan is approval-gated; you confirm at the prompt
+  automated_exploitation: false
+  destructive_checks: false
+  production_testing: false     # leave false unless you intend to test production
+
+reporting:
+  evidence_dir: "evidence"
+  redact_secrets: true
+  allow_unscanned_report: true  # so it runs even without the detectors lib installed
+
+require_human_approval: true

@@ -14,7 +14,8 @@ security-agent/
 ├── pyproject.toml               # Package metadata, deps, console entry point
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
-│   └── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
+│   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
+│   └── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
 ├── config/
 │   └── engagement.example.yaml  # Copy to engagement.yaml per engagement
 ├── src/security_agent/
@@ -24,6 +25,7 @@ security-agent/
 │   ├── approval.py              # Human-approval gate (interactive, fail-closed)
 │   ├── audit.py                 # Audit logging (console + evidence/audit.log)
 │   ├── evidence.py              # Evidence store + redacted report writer
+│   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   └── components/              # One module per workflow phase
 │       ├── discovery.py         # Implemented: gated nmap discovery
 │       ├── infrastructure.py    # Stub
@@ -48,6 +50,12 @@ Linux. You do **not** need a Linux machine.
   - **`nmap`** (discovery phase) is cross-platform. On macOS: `brew install
     nmap`; on Windows: the official installer; on Debian/Ubuntu:
     `sudo apt install nmap`. Without it, discovery is skipped gracefully.
+    The infrastructure phase uses it too.
+  - Each phase declares the tools it needs (`required_tools` on the
+    component). At startup the agent prints a found/missing table for them and
+    writes it to the audit log. A missing tool is a warning by default. Run
+    `security-agent --check` after setup to see the table without running
+    anything.
   - Tools used by the not-yet-implemented phases (OWASP ZAP, mitmproxy,
     Playwright, Wireshark, …) are likewise cross-platform.
 
@@ -77,8 +85,16 @@ be committed.
 ## Run
 
 ```bash
+# Check that the external tools the phases need (e.g. nmap) are installed.
+# Needs no config; exits 1 only if a *required* tool is missing:
+security-agent --check
+security-agent --check --strict          # treat every phase tool as required
+
 # Validate config + scope without running any phase:
 security-agent --config config/engagement.yaml --dry-run
+
+# Refuse to run if any tool a phase needs is missing:
+security-agent --config config/engagement.yaml --strict
 
 # Full run (discovery + reporting; stubbed phases are skipped):
 security-agent --config config/engagement.yaml
@@ -118,6 +134,13 @@ address, or content scanning is unavailable (see below). Loading the config is
 strict: unknown keys and quoted booleans such as `active_scanning: "no"` are
 rejected rather than guessed at. A domain that resolves outside the configured
 `ip_ranges` is reported as a warning.
+
+Preflight also looks up every external tool the phases declare and prints a
+found/missing table. By default a missing tool is only a warning: the run
+continues and that phase records an `inconclusive` finding, as before. A
+missing tool blocks the run when it is listed in the config's top-level
+`required_tools` (for example `required_tools: [nmap]`), or when `--strict` is
+passed. `required_tools` can also name tools no phase declares yet.
 
 `agent.run()` then scope-checks every target and executes the phases in order.
 Implemented phases run; phases still stubbed are logged and skipped. A scope or

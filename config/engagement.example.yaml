@@ -32,6 +32,11 @@ reporting:
   # unavailable. Set true only if key-name masking alone is acceptable.
   allow_unscanned_report: false
 
+# External tools that must be on PATH, or the agent refuses to run. Tools the
+# phases need but that are not listed here only produce a startup warning, and
+# the phase records an inconclusive finding. --strict treats all as required.
+required_tools: []           # e.g. ["nmap"]
+
 # Actions the permissions above do not allow always need human approval.
 # Setting this to true also asks before actions they do allow.
 require_human_approval: true

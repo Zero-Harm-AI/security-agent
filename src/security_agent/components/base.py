@@ -33,6 +33,10 @@ class Finding:
 class Component(ABC):
     #: Human-readable phase name, used in logs and findings.
     phase: str = "base"
+    #: Executables this phase shells out to, checked on PATH by the startup
+    #: preflight (see ``security_agent.tools``). Missing ones are a warning by
+    #: default; the phase itself still records an inconclusive finding.
+    required_tools: tuple[str, ...] = ()
 
     def __init__(
         self,

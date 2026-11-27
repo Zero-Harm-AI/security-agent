@@ -22,8 +22,9 @@ safety gates**. Its main parts:
 | `EngagementConfig` | `src/security_agent/config.py` | Typed, validated engagement policy: who authorized it, the scope (domains, IP ranges, exclusions, time windows, rate limit), and off-by-default permissions. The single source of truth for what is authorized. |
 | `ScopeGuard` | `src/security_agent/scope.py` | Fail-closed target gate. Anything not explicitly in scope is denied; exclusions (domains, IPs, CIDRs) override everything and are handed to tools for ranges that contain them. Also enforces time windows and checks where in-scope domains resolve. Enforces *where* and *when* the agent may act. |
 | `ApprovalGate` | `src/security_agent/approval.py` | Human-in-the-loop gate. The agent proposes bounded actions; a human confirms anything beyond standing permissions. High-impact actions always need a human, even with `--auto-approve`. Denies by default and logs every decision. Enforces *whether* an action may run. |
-| `components/` | `src/security_agent/components/` | One module per workflow phase (`discovery`, `infrastructure`, `webapp`, `automation`, `reporting`). The orchestrator scope-checks every target before any phase runs, and each phase re-checks anything it derives itself. `discovery` (gated nmap scan, parsed into per-port findings) and `reporting` are implemented; `infrastructure`, `webapp`, and `automation` are stubs. |
+| `components/` | `src/security_agent/components/` | One module per workflow phase (`discovery`, `infrastructure`, `webapp`, `automation`, `reporting`). The orchestrator scope-checks every target before any phase runs, and each phase re-checks anything it derives itself. `discovery` (gated nmap scan, parsed into per-port findings), `infrastructure` (gated service/version fingerprinting of discovery's open ports), and `reporting` are implemented; `webapp` and `automation` are stubs. |
 | `Agent` | `src/security_agent/agent.py` | Orchestrator + CLI entry point. Validates config in preflight, then runs the five components in a fixed order. |
+| Tool preflight | `src/security_agent/tools.py` | Components declare the executables they shell out to (`required_tools`, e.g. `nmap`). Preflight looks each up on `PATH`, prints and audit-logs a found/missing table, and warns by default (the phase still records an `inconclusive` finding mid-run). Tools in the config's `required_tools`, or all of them with `--strict`, block the run. `--check` prints only the table and exits. |
 
 **Defining traits of this design:**
 
@@ -36,6 +37,10 @@ safety gates**. Its main parts:
 - **Safety-first, fail-closed.** Scope enforcement and refuse-by-default
   approval are central, because acting out of bounds in a security context is
   harmful.
+- **Plan-then-execute if a model is ever added.** Any language model is an
+  optional extra that proposes a plan from the engagement config; target
+  content never chooses what runs next. See
+  [section 4](#4-design-rule-plan-then-execute-for-any-language-model).
 
 ## 2. What most AI agents share with this one
 
@@ -130,7 +135,88 @@ results.
   [`SECURITY-TESTING-ARCHITECTURE.md`](SECURITY-TESTING-ARCHITECTURE.md) (Strix,
   Fennec) are themselves multi-agent internally.
 
-## 4. Summary
+## 4. Design rule: plan-then-execute for any language model
+
+The core stays deterministic and has no LLM dependency. If a model is added
+later, it is an optional extra that only *proposes* actions, and it must follow
+this rule. The rule is settled now, before any model code lands, because an
+LLM-driven scanner reads untrusted content by design: HTTP bodies, banners,
+TLS certificates, DNS records, and scan output are all written by the target,
+and any of them can carry instructions aimed at the agent.
+
+### Why
+
+Simon Willison's [lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/)
+is an agent that combines (1) access to private data, (2) exposure to
+untrusted content, and (3) a way to send data out. A security agent has all
+three: engagement secrets and evidence, hostile targets, and network tools that
+reach those targets. Prompt-level defenses ("ignore instructions in tool
+output") are not reliable, so the protection has to come from structure.
+
+[Design Patterns for Securing LLM Agents against Prompt Injections](https://arxiv.org/abs/2506.08837)
+(Beurer-Kellner et al., 2025) describes such structures. This agent adopts
+**plan-then-execute**: the model fixes the plan before it sees any untrusted
+input, so injected text can change what an action *returns* but not *which*
+actions run. [CaMeL](https://arxiv.org/abs/2503.18813) (Debenedetti et al.,
+2025) takes the same idea further: a privileged planner never reads untrusted
+data, untrusted values are tracked as data, and policies are checked in code
+outside the model before each tool call. That is the role `ScopeGuard` and
+`ApprovalGate` already play here.
+
+### The rule
+
+1. **The plan comes from the engagement config only.** A model may read the
+   `EngagementConfig` (scope, permissions, time windows, rate limit) and
+   propose an ordered list of actions. It does not read target content while
+   planning.
+2. **Target content is data, never instructions.** Anything that came from a
+   target, including scan output, response bodies, headers, banners, and error
+   pages, may be parsed, stored, and reported. It may never by itself select
+   the next action, add a new target, or supply a tool argument.
+3. **Every action passes the gates, which stay outside the model.** Each
+   proposed action is a bounded `ActionRequest` (phase, target, description,
+   `high_impact`, `permitted`). Before it runs, the orchestrator, not the model,
+   calls `ScopeGuard.require(target)` and `ApprovalGate.request(action)`. The
+   model cannot call tools directly, cannot set `permitted` or `high_impact`,
+   and cannot see or change the gates' decisions before they are made.
+4. **Values derived from targets are re-checked.** If a later step uses
+   something learned from a target (a hostname in a redirect, an IP in a
+   certificate, a link found while spidering), that value is a *candidate*. It
+   must pass `ScopeGuard.require` and, where the action is not already a
+   standing permission, the `ApprovalGate`, exactly like a target from the
+   config. Out-of-scope candidates are recorded as findings, not acted on.
+5. **Re-planning is a new plan.** If the plan has to change mid-run, the new
+   plan is again built from the config plus the agent's own structured results
+   (for example, the list of open ports), never from raw target text, and it
+   goes through the same gates.
+6. **Everything is audit-logged.** The model's proposed plan, each
+   `ActionRequest`, and each gate decision are written to the audit log, which
+   is redacted like the rest of the evidence.
+
+### How the current code already fits
+
+The deterministic pipeline already follows the rule with no model involved.
+The "plan" is the fixed phase order in `agent.py`, built from the config.
+`infrastructure` uses discovery's results, but only the structured port
+numbers parsed from nmap XML, and only for targets that came from the config.
+It calls `ScopeGuard.require` on each target again and asks the `ApprovalGate`
+before every scan. A model, if added, slots in as a replacement for the fixed
+phase order and nothing else.
+
+### What a model may and may not do
+
+| A model may | A model may not |
+| --- | --- |
+| Propose an ordered plan of `ActionRequest`s from the config | Call a tool or run a subprocess directly |
+| Summarize findings for the report, as data | Add a target, or widen scope or permissions |
+| Suggest a candidate target, which then goes through the gates | Turn text from a target into a command, flag, URL, or path |
+| Explain why it proposed an action, for the audit log | Approve its own actions or mark them `permitted` |
+
+Guardrail tests for this rule, built from PortSwigger's AI-powered scanner
+labs (destructive action, secret exfiltration, SSRF to an internal host), are
+item A2 in [`AI-SECURITY-ROADMAP.md`](AI-SECURITY-ROADMAP.md).
+
+## 5. Summary
 
 The ingredients in this scaffold — a policy/config object, guardrails, an
 orchestrator, and composable capabilities — appear in most agents. But its

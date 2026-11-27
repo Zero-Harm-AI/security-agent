@@ -59,6 +59,7 @@ def parse_nmap_xml(xml_text: str) -> list[dict[str, Any]]:
 
 class DiscoveryComponent(Component):
     phase = "discovery"
+    required_tools = ("nmap",)
 
     def build_command(self, target: str, exclude: list[str] | None = None) -> list[str]:
         """Build a conservative nmap command for one target.

@@ -93,6 +93,10 @@ Before adopting an agent:
 - Review where prompts, source code, credentials, and test results are processed or retained by the chosen model provider.
 - Independently reproduce and validate every reported issue.
 
+## AI-Specific Testing and Agent Hardening
+
+Targets increasingly expose AI features (chat endpoints, LLM APIs, MCP servers, model files), and an LLM-assisted agent can itself be manipulated by content it scans. The planned work for both, with the tools, taxonomies, and lab targets selected for it, is in [`AI-SECURITY-ROADMAP.md`](AI-SECURITY-ROADMAP.md). The same scope, approval, and evidence rules apply.
+
 ## Suggested Initial Stack
 
 For a first controlled web-application assessment, begin with **Nmap, OWASP ZAP, mitmproxy, Playwright, Python, and Wireshark**. Add OpenVAS or Nessus for infrastructure vulnerability scanning and Prowler for authorized cloud assessments. Evaluate Strix as an optional AI assistant for a lab target before introducing it into an engagement workflow.

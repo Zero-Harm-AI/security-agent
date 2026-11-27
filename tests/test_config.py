@@ -109,3 +109,20 @@ def test_scope_lists_must_be_lists_of_strings(tmp_path):
 def test_invalid_yaml_is_a_config_error(tmp_path):
     with pytest.raises(ConfigError):
         _load(tmp_path, "scope: [unclosed\n")
+
+
+def test_required_tools_loads(tmp_path):
+    cfg = _load(tmp_path, "required_tools: [nmap]\n")
+    assert cfg.required_tools == ["nmap"]
+    assert _load(tmp_path, "scope: {}\n").required_tools == []
+
+
+def test_required_tools_must_be_a_list_of_strings(tmp_path):
+    with pytest.raises(ConfigError, match="required_tools"):
+        _load(tmp_path, "required_tools: nmap\n")
+
+
+def test_required_tools_rejects_blank_entries():
+    cfg = _valid()
+    cfg.required_tools = [" "]
+    assert any("required_tools" in p for p in cfg.validate())

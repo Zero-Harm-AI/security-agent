@@ -114,8 +114,12 @@ class _ServerFixture:
     def get(self, path):
         # urljoin resolves `path` (no leading slash) against the base URL,
         # so "status.json" -> ".../status.json" and "" -> ".../".
-        with _DIRECT.open(urljoin(self.url, path)) as resp:  # noqa: S310 - loopback
-            return resp.status, resp.headers.get("Content-Type"), resp.read()
+        try:
+            with _DIRECT.open(urljoin(self.url, path)) as resp:  # noqa: S310 - loopback
+                return resp.status, resp.headers.get("Content-Type"), resp.read()
+        except urllib.error.HTTPError as err:  # 4xx/5xx: return it, don't raise
+            with err:
+                return err.code, err.headers.get("Content-Type"), err.read()
 
 
 def test_server_serves_status_json_and_page():
@@ -153,7 +157,8 @@ def test_server_stop_is_idempotent():
 
 def test_agent_run_drives_tracker(tmp_path, monkeypatch):
     # No human at the terminal: discovery is denied but completes (no findings);
-    # the three stub phases are skipped; reporting completes.
+    # infrastructure completes with nothing to fingerprint; the two stub phases
+    # (webapp, automation) are skipped; reporting completes.
     monkeypatch.setattr("sys.stdin", None)
     agent = Agent(make_config(tmp_path), resolver=fake_resolver())
     tracker = StatusTracker(agent.config.name, agent.phase_names)
@@ -164,7 +169,7 @@ def test_agent_run_drives_tracker(tmp_path, monkeypatch):
     states = {p["name"]: p["state"] for p in snap["phases"]}
     assert snap["overall"] == "completed"
     assert states["discovery"] == "completed"
-    assert states["infrastructure"] == "skipped"
+    assert states["infrastructure"] == "completed"
     assert states["webapp"] == "skipped"
     assert states["automation"] == "skipped"
     assert states["reporting"] == "completed"

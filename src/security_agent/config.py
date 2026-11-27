@@ -90,7 +90,9 @@ class Permissions:
 
 _REPORTING_KEYS = {"evidence_dir": str, "redact_secrets": bool, "allow_unscanned_report": bool}
 _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
-_TOP_LEVEL_KEYS = {"engagement", "scope", "permissions", "reporting", "require_human_approval"}
+_TOP_LEVEL_KEYS = {
+    "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
+}
 
 
 def _check_keys(section: str, data: dict[str, Any], allowed: set[str]) -> None:
@@ -164,6 +166,9 @@ class EngagementConfig:
     permissions: Permissions
     require_human_approval: bool = True
     reporting: dict[str, Any] = field(default_factory=dict)
+    # External tools that must be on PATH, or the run is refused. Tools the
+    # phases declare but that are not listed here only produce a warning.
+    required_tools: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -191,6 +196,7 @@ class EngagementConfig:
                 "require_human_approval", data.get("require_human_approval", True)
             ),
             reporting=_load_reporting(_section(data, "reporting")),
+            required_tools=_require_str_list("required_tools", data.get("required_tools")),
         )
 
     def validate(self) -> list[str]:
@@ -214,6 +220,9 @@ class EngagementConfig:
                 parse_time_window(window)
             except ConfigError as exc:
                 problems.append(f"scope.time_windows: {exc}")
+        for tool in self.required_tools:
+            if not tool.strip():
+                problems.append("required_tools: entries must be non-empty tool names.")
         if self.scope.rate_limit_rps < 1:
             problems.append("scope.rate_limit_rps must be at least 1.")
         return problems

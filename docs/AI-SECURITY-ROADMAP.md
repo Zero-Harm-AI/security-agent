@@ -1,0 +1,82 @@
+# AI Security Roadmap
+
+This plan adds AI-specific work to `security-agent`: protecting the agent itself
+once a language model is plugged in, testing targets that expose AI features
+(chatbots, LLM APIs, MCP servers, model files), and labeling findings with the
+standard AI risk taxonomies. It complements the workflow in
+[`SECURITY-TESTING-ARCHITECTURE.md`](SECURITY-TESTING-ARCHITECTURE.md) and the
+design in [`AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md).
+
+Resources were selected from the curated list
+[cybermaksx/ai-security-resources](https://github.com/cybermaksx/ai-security-resources)
+(CC0), reviewed November 2026. Licenses were checked from each project's LICENSE
+file unless marked unverified; re-check before adopting, per the
+[agent integration policy](SECURITY-TESTING-ARCHITECTURE.md#agent-integration-policy).
+
+Every item below keeps the existing guardrails: targets and anything derived from
+them pass `ScopeGuard.require`, active or high-impact actions go through the
+`ApprovalGate`, `rate_limit_rps` is honored, and evidence goes through the
+redacting `EvidenceStore`. External tools run via `subprocess` and are optional:
+if one is missing, the check records an `inconclusive` finding, as discovery does
+for nmap.
+
+## Phase A — Protect the agent from its targets (do first)
+
+An LLM-driven scanner reads untrusted content (HTTP bodies, banners, scan
+output). That content can carry instructions aimed at the agent. Settle the
+design rule before any model code lands.
+
+| Item | Resource | Change | Effort |
+|---|---|---|---|
+| A1 ✅ | [Design Patterns for Securing LLM Agents against Prompt Injections](https://arxiv.org/abs/2506.08837), [CaMeL](https://arxiv.org/abs/2503.18813), [The lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/) | Adopt **plan-then-execute** in `AGENT-ARCHITECTURE.md`: a model may propose a plan from the engagement config only; target content is data and never selects the next action, a new target, or a tool argument without passing `ScopeGuard` and `ApprovalGate`. The gates stay outside the model. **Done:** see [section 4 of `AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md#4-design-rule-plan-then-execute-for-any-language-model). | S |
+| A2 | [PortSwigger: AI-powered scanner vulnerabilities](https://portswigger.net/web-security/llm-attacks/ai-powered-scanner-vulnerabilities) (labs 5–7) | Turn the three lab scenarios into guardrail tests: hostile target content tries to (1) trigger a destructive action, (2) exfiltrate the agent's secrets, (3) steer it to an internal host (SSRF). Assert that out-of-scope targets are refused, secrets are redacted in `report.json` and `audit.log`, and high-impact actions still need a human. | S–M |
+
+## Phase B — Label findings with AI risk taxonomies
+
+| Item | Resource | Change | Effort |
+|---|---|---|---|
+| B1 | [OWASP Top 10 for LLM Applications](https://genai.owasp.org/llm-top-10/), [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/), [MITRE ATLAS](https://atlas.mitre.org) ([atlas-data](https://github.com/mitre-atlas/atlas-data), Apache-2.0) | Add an optional `taxonomy` list to `Finding` (e.g. `OWASP-LLM01`, `ASI01`, `AML.T0051`) and group by it in `report.json`. Vendor a small ATLAS ID→name lookup from atlas-data. | S |
+
+## Phase C — AI surface checks in the webapp phase
+
+Build after the core webapp work (ZAP passive spider first). Each check runs only
+when the target exposes the relevant surface and the engagement authorizes it.
+
+| Item | Resource | Check | License | Effort |
+|---|---|---|---|---|
+| C1 | [garak](https://github.com/NVIDIA/garak) | Probe an in-scope LLM endpoint for prompt injection and data leakage. Active → needs `active_scanning` or approval. | Apache-2.0 | M |
+| C2 | [promptfoo red team](https://www.promptfoo.dev/docs/red-team/) | Alternative or complement to garak; its plugins already map to OWASP LLM Top 10 and ATLAS, which feeds B1. Node CLI. | MIT | M |
+| C3 | [agent-scan](https://github.com/snyk/agent-scan) (Snyk, formerly mcp-scan), [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco) | When an in-scope MCP server is found, scan tool descriptions for tool poisoning and shadowing. Mostly reads metadata, so lower impact than an active scan. | Apache-2.0 / Apache-2.0 | M |
+| C4 | [ModelScan](https://github.com/protectai/modelscan), [Fickling](https://github.com/trailofbits/fickling) | If an in-scope target serves model files (`.pkl`, `.pt`, `.bin`), scan them statically for pickle code execution. Only if the target hosts models. | Apache-2.0 / LGPL-3.0 (run as subprocess, don't vendor) | S–M |
+
+### Lab targets for developing Phase C
+
+Develop and test against local targets with a `127.0.0.1` engagement scope, never
+production:
+
+- [Damn Vulnerable LLM Agent](https://github.com/ReversecLabs/damn-vulnerable-llm-agent) (Apache-2.0)
+- [Damn Vulnerable MCP Server](https://github.com/harishsg993010/damn-vulnerable-MCP-server) (no license file found; use locally only, don't redistribute)
+- [Microsoft AI Red Teaming Playground Labs](https://github.com/microsoft/AI-Red-Teaming-Playground-Labs) (license unverified)
+
+## Phase D — Later, if the agent becomes LLM-driven
+
+| Item | Resource | Use | License | Effort |
+|---|---|---|---|---|
+| D1 | [AgentDojo](https://github.com/ethz-spylab/agentdojo), [Inspect](https://github.com/UKGovernmentBEIS/inspect_ai) | Measure how often injected target content changes the agent's plan. | MIT / MIT | L |
+| D2 | [PentestGPT](https://github.com/GreyDGL/PentestGPT), [hackingBuddyGPT](https://github.com/ipa-lab/hackingBuddyGPT) | Reference designs for prompting and parsing tool output. Read for ideas; their autonomy is less gated than this agent's. | MIT / MIT | Read only |
+
+## Out of scope for now
+
+- Classic adversarial ML (ART, Dioptra, Counterfit): needs model access, not a
+  network or web target.
+- Jailbreak prompt collections (L1B3RT4S, jailbreak_llms, EasyJailbreak,
+  FuzzyAI): model-safety evaluation, not engagement testing; licenses vary.
+- Guardrail toolkits (NeMo Guardrails, Guardrails AI, LLM Guard): they protect an
+  app's own LLM. Redaction here already uses `zero-harm-ai-detectors`.
+
+## Order
+
+1. A1 (done), A2 — design rule and guardrail tests.
+2. B1 — taxonomy field.
+3. C1 and C3 against the lab targets, then C2 or C4 as engagements need them.
+4. D when an LLM loop is added.
