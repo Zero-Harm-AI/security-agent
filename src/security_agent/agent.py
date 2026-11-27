@@ -16,6 +16,8 @@ import threading
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 from .approval import ApprovalGate
 from .audit import RedactingFilter, build_logger
@@ -27,6 +29,7 @@ from .components import (
     WebAppComponent,
 )
 from .components.base import Finding
+from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
 from .evidence import EvidenceStore, detectors_available
 from .scope import Resolver, ScopeError, ScopeGuard, resolve_host
@@ -116,6 +119,7 @@ class Agent:
             problems.append(
                 "Outside every authorized time window: " + ", ".join(self.config.scope.time_windows)
             )
+        problems.extend(surface_scope_problems(self.config, self.scope))
 
         redact = self.config.reporting.get("redact_secrets", True)
         if redact and not detectors_available():
@@ -296,15 +300,22 @@ def _check_only(config_path: str, *, strict: bool) -> int:
     safe to run on a fresh install.
     """
     required: list[str] = []
+    phases: list[Any] = list(PHASES)
     if Path(config_path).exists():
         try:
-            required = EngagementConfig.load(config_path).required_tools
+            config = EngagementConfig.load(config_path)
         except ConfigError as exc:
             print(f"Invalid config: {exc}", file=sys.stderr)
             return 1
+        required = config.required_tools
+        # Only the tools this engagement's phases will use (e.g. garak only
+        # when an LLM endpoint is configured).
+        phases = [
+            SimpleNamespace(phase=phase.phase, required_tools=phase.tools_for(config)) for phase in PHASES
+        ]
     else:
-        print(f"Config not found ({config_path}); checking the phases' tools only.", file=sys.stderr)
-    statuses = check_tools(PHASES, required=required, strict=strict)
+        print(f"Config not found ({config_path}); checking every phase's tools.", file=sys.stderr)
+    statuses = check_tools(phases, required=required, strict=strict)
     print(format_tool_table(statuses))
     problems, warnings = tool_problems(statuses)
     for w in warnings:

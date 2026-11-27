@@ -2,8 +2,10 @@
 
 Each component receives the ScopeGuard, ApprovalGate, config, logger, and
 EvidenceStore, and exposes a single ``run`` method that returns a list of
-findings. ``discovery``, ``infrastructure``, and ``reporting`` are implemented;
-``webapp`` and ``automation`` are still stubs that raise NotImplementedError.
+findings. ``discovery``, ``infrastructure``, and ``reporting`` are implemented.
+``webapp`` runs the AI surface checks (``ai_llm``, ``ai_mcp``) when the
+engagement configures them and is otherwise skipped; ``automation`` is still a
+stub that raises NotImplementedError.
 """
 
 from .automation import AutomationComponent

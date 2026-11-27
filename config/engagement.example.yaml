@@ -37,6 +37,13 @@ reporting:
 # the phase records an inconclusive finding. --strict treats all as required.
 required_tools: []           # e.g. ["nmap"]
 
+# AI surfaces for the webapp phase (garak, mcp-scanner). Each URL's host must
+# be in scope above. See docs/AI-SURFACE-CHECKS.md for every option.
+ai_surfaces:
+  llm_endpoints: []          # e.g. [{name: chat, url: "https://staging.example.com/api/chat",
+                             #        request_template: {message: "$INPUT"}, response_field: reply}]
+  mcp_servers: []            # e.g. [{name: tools, url: "https://staging.example.com/mcp"}]
+
 # Actions the permissions above do not allow always need human approval.
 # Setting this to true also asks before actions they do allow.
 require_human_approval: true

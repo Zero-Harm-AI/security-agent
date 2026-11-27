@@ -57,6 +57,11 @@ class Component(ABC):
         self.logger = logger
         self.evidence = evidence
 
+    @classmethod
+    def tools_for(cls, config: EngagementConfig) -> tuple[str, ...]:
+        """The tools this phase needs for ``config`` (default: all it declares)."""
+        return cls.required_tools
+
     @abstractmethod
     def run(self, targets: list[str]) -> list[Finding]:
         """Execute this phase against in-scope targets and return findings."""

@@ -4,8 +4,10 @@ Scaffolding for an **authorized, human-supervised** security testing agent.
 The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](docs/SECURITY-TESTING-ARCHITECTURE.md): the agent
 only ever acts within a pre-approved engagement scope, proposes bounded actions,
 and defers to a human for anything beyond its standing permissions. The
-discovery and reporting phases are implemented; the infrastructure, webapp, and
-automation phases are still stubs.
+discovery, infrastructure and reporting phases are implemented. The webapp
+phase runs the AI surface checks (garak against LLM endpoints, mcp-scanner
+against MCP servers) when the engagement lists them; the rest of it and the
+automation phase are still stubs.
 
 ## Layout
 
@@ -15,7 +17,8 @@ security-agent/
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
 │   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
-│   └── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
+│   ├── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
+│   └── AI-SURFACE-CHECKS.md              # garak / MCP checks: config, guardrails, lab setup
 ├── config/
 │   └── engagement.example.yaml  # Copy to engagement.yaml per engagement
 ├── src/security_agent/
@@ -26,10 +29,13 @@ security-agent/
 │   ├── audit.py                 # Audit logging (console + evidence/audit.log)
 │   ├── evidence.py              # Evidence store + redacted report writer
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
+│   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
 │   └── components/              # One module per workflow phase
 │       ├── discovery.py         # Implemented: gated nmap discovery
-│       ├── infrastructure.py    # Stub
-│       ├── webapp.py            # Stub
+│       ├── infrastructure.py    # Implemented: gated nmap -sV on discovered ports
+│       ├── webapp.py            # AI surface checks only (ZAP not built yet)
+│       ├── ai_llm.py            # C1: garak via a loopback relay
+│       ├── ai_mcp.py            # C3: MCP metadata fetch + mcp-scanner
 │       ├── automation.py        # Stub
 │       └── reporting.py         # Implemented: writes the report
 └── tests/                       # Guardrail, discovery, evidence, and CLI tests
@@ -56,6 +62,11 @@ Linux. You do **not** need a Linux machine.
     writes it to the audit log. A missing tool is a warning by default. Run
     `security-agent --check` after setup to see the table without running
     anything.
+  - **`garak`** and **`mcp-scanner`** (webapp phase, AI surface checks) are
+    Python CLIs: `uv tool install garak` and `uv tool install
+    cisco-ai-mcp-scanner`. They are only checked for when the engagement lists
+    an LLM endpoint or an MCP server; see
+    [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md).
   - Tools used by the not-yet-implemented phases (OWASP ZAP, mitmproxy,
     Playwright, Wireshark, …) are likewise cross-platform.
 
@@ -171,7 +182,11 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   Top 10 `OWASP-LLM01`, OWASP Agentic Top 10 `ASI01`, MITRE ATLAS
   `AML.T0051`); `report.json` indexes tagged findings by ID under `taxonomy`,
   with each ID's framework and name. Unknown IDs are kept as given.
-- **infrastructure, webapp, automation** — still stubs; see below.
+- **webapp** — runs only the AI surface checks listed under `ai_surfaces`
+  (garak against LLM endpoints, mcp-scanner against MCP servers); see
+  [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md). Without them the
+  phase is skipped. The ZAP passive spider is not built yet.
+- **automation** — still a stub; see below.
 
 Approval rules: actions within standing permissions pass (or prompt, if
 `require_human_approval: true`); actions beyond them always need approval;

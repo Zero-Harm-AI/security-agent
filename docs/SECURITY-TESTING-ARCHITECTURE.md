@@ -97,6 +97,8 @@ Before adopting an agent:
 
 Targets increasingly expose AI features (chat endpoints, LLM APIs, MCP servers, model files), and an LLM-assisted agent can itself be manipulated by content it scans. The planned work for both, with the tools, taxonomies, and lab targets selected for it, is in [`AI-SECURITY-ROADMAP.md`](AI-SECURITY-ROADMAP.md). The same scope, approval, and evidence rules apply.
 
+Two of those checks are built: garak against in-scope LLM endpoints and MCP metadata scanning. Their design is in [section 5 of `AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md#5-ai-surface-checks-why-they-are-built-this-way), and usage and lab setup are in [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md).
+
 ## Suggested Initial Stack
 
 For a first controlled web-application assessment, begin with **Nmap, OWASP ZAP, mitmproxy, Playwright, Python, and Wireshark**. Add OpenVAS or Nessus for infrastructure vulnerability scanning and Prowler for authorized cloud assessments. Evaluate Strix as an optional AI assistant for a lab target before introducing it into an engagement workflow.
