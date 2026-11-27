@@ -10,7 +10,7 @@ from typing import Any, Literal, get_args
 from ..approval import ApprovalGate
 from ..config import EngagementConfig
 from ..evidence import EvidenceStore
-from ..scope import ScopeGuard
+from ..scope import PinnedTarget, ScopeGuard
 from ..taxonomy import normalize_taxonomy
 
 Confidence = Literal["confirmed", "lead", "inconclusive"]
@@ -61,3 +61,37 @@ class Component(ABC):
     def run(self, targets: list[str]) -> list[Finding]:
         """Execute this phase against in-scope targets and return findings."""
         raise NotImplementedError
+
+    def pin_target(self, target: str) -> tuple[PinnedTarget, list[Finding]]:
+        """Resolve a target once and return what may be scanned, plus findings.
+
+        The returned ``PinnedTarget.addresses`` are the only things a phase may
+        put in a tool's argv (see ``ScopeGuard.pin`` for the DNS-rebinding
+        reasoning). Resolved addresses that failed the scope check, or a domain
+        that resolved to nothing usable, become inconclusive findings so the
+        tester sees them; they carry no ``port`` key, so no later phase acts
+        on them.
+        """
+        pinned = self.scope.pin(target)
+        findings: list[Finding] = []
+        for addr, reason in pinned.refused:
+            self.logger.warning(
+                "%s: %s resolved to %s (%s); not scanned", self.phase, target, addr, reason
+            )
+            findings.append(Finding(
+                phase=self.phase, target=target,
+                title=f"Resolved address refused: {target} -> {addr} (not scanned)",
+                confidence="inconclusive",
+                evidence={"refused_address": addr, "reason": reason,
+                          "resolved_addresses": list(pinned.resolved)},
+            ))
+        if not pinned.addresses:
+            reason = pinned.error or "no resolved address passed the scope check"
+            self.logger.warning("%s: %s not scanned: %s", self.phase, target, reason)
+            findings.append(Finding(
+                phase=self.phase, target=target,
+                title=f"{self.phase.capitalize()} not run: {reason}",
+                confidence="inconclusive",
+                evidence={"resolved_addresses": list(pinned.resolved), "reason": reason},
+            ))
+        return pinned, findings

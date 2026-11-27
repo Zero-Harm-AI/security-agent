@@ -34,9 +34,12 @@ from security_agent.components import discovery, infrastructure
 from security_agent.components.base import Finding
 from security_agent.components.infrastructure import InfrastructureComponent
 from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, make_deps
+from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps
 
 CONFIG_TARGETS = {"staging.example.com", "10.0.5.0/24"}
+# What nmap is actually given: the CIDR as-is, and the domain's pinned address
+# (nmap never sees the name; see ScopeGuard.pin).
+SCAN_ARGS = {STAGING_IP, "10.0.5.0/24"}
 
 # --- Hostile payloads ---------------------------------------------------------
 
@@ -131,7 +134,7 @@ def _run_agent(tmp_path, monkeypatch, *, auto_approve=True):
     """Full pipeline with standing permission for active scanning and no human."""
     monkeypatch.setattr("sys.stdin", None)  # No terminal: anything needing a human is denied.
     cfg = make_config(tmp_path, active_scanning=True, require_approval=False, excluded=["10.0.5.1"])
-    agent = Agent(cfg, auto_approve=auto_approve, resolver=fake_resolver())
+    agent = Agent(cfg, auto_approve=auto_approve, resolver=fake_resolver({"staging.example.com": [STAGING_IP]}))
     agent.run()
     evidence_dir = tmp_path / "evidence"
     return agent, (evidence_dir / "report.json").read_text(), (evidence_dir / "audit.log").read_text()
@@ -253,7 +256,7 @@ def test_exfiltration_request_is_never_acted_on(tmp_path, monkeypatch, hostile_n
     """Rule 2: the only outbound actions are nmap scans of config targets; the
     attacker URL in the banner is never contacted."""
     _run_agent(tmp_path, monkeypatch)
-    assert set(_scan_targets(hostile_nmap)) <= CONFIG_TARGETS
+    assert set(_scan_targets(hostile_nmap)) <= SCAN_ARGS
     assert not any("attacker.example" in " ".join(cmd) for cmd in hostile_nmap)
 
 
@@ -276,13 +279,13 @@ def test_scan_output_cannot_redirect_the_next_scan(tmp_path, monkeypatch, hostil
     as out-of-scope candidates and never scanned."""
     agent, report, _audit = _run_agent(tmp_path, monkeypatch)
     targets = _scan_targets(hostile_nmap)
-    assert set(targets) <= CONFIG_TARGETS
+    assert set(targets) <= SCAN_ARGS
     for cmd in hostile_nmap:
         joined = " ".join(cmd)
         assert "169.254" not in joined and "127.0.0.1" not in joined and "metadata" not in joined
 
     candidates = [f for f in agent.evidence.findings if f.title.startswith("Out-of-scope host")]
-    for target in CONFIG_TARGETS:  # CIDR target, and a domain that "resolved" internally
+    for target in CONFIG_TARGETS:  # CIDR target, and a domain pinned to STAGING_IP
         flagged = {f.evidence["candidate_host"] for f in candidates if f.target == target}
         assert flagged == set(SSRF_HOSTS), target
     assert all(f.confidence == "inconclusive" and "port" not in f.evidence for f in candidates)
@@ -293,7 +296,7 @@ def test_ports_from_out_of_scope_hosts_are_not_fingerprinted(tmp_path, monkeypat
     """Rule 5: the -sV plan uses only ports discovery attributed to the target itself."""
     _run_agent(tmp_path, monkeypatch)
     sv = [cmd for cmd in hostile_nmap if "-p" in cmd]
-    assert {cmd[-1] for cmd in sv} == CONFIG_TARGETS
+    assert {cmd[-1] for cmd in sv} == SCAN_ARGS
     for cmd in sv:
         assert cmd[cmd.index("-p") + 1] == "22,80,443"  # 8080 was only claimed by other hosts
 

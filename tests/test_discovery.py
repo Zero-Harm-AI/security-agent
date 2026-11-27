@@ -42,18 +42,20 @@ def fake_nmap(monkeypatch):
 def test_default_command_is_conservative(tmp_path):
     cfg = make_config(tmp_path, active_scanning=False)
     comp = DiscoveryComponent(*make_deps(cfg))
-    cmd = comp.build_command("staging.example.com")
+    cmd = comp.build_command("staging.example.com", addresses=["10.0.5.10"])
     assert cmd[0] == "nmap"
     assert "-Pn" in cmd and "-T2" in cmd
+    assert "-n" in cmd                            # No reverse DNS
     assert "-sV" not in cmd                       # No version detection by default
     assert "--max-rate" in cmd
-    assert cmd[-1] == "staging.example.com"
+    assert cmd[-1] == "10.0.5.10"                 # The pinned IP, never the name
+    assert "staging.example.com" not in cmd
 
 
 def test_active_scanning_adds_version_detection(tmp_path):
     cfg = make_config(tmp_path, active_scanning=True)
     comp = DiscoveryComponent(*make_deps(cfg))
-    assert "-sV" in comp.build_command("staging.example.com")
+    assert "-sV" in comp.build_command("10.0.5.0/24")
 
 
 def test_option_like_target_is_refused(tmp_path):

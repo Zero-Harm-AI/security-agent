@@ -52,7 +52,7 @@ class Agent:
         resolver: Resolver = resolve_host,
     ) -> None:
         self.config = config
-        self.scope = ScopeGuard(config.scope)
+        self.scope = ScopeGuard(config.scope, resolver=resolver)
         self._resolver = resolver
         self.status: StatusTracker | None = None
         evidence_dir = config.reporting.get("evidence_dir", "evidence")

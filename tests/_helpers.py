@@ -51,8 +51,29 @@ def make_config(
     )
 
 
-def make_deps(cfg, *, auto_yes=False, prompt=no_human):
-    scope = ScopeGuard(cfg.scope)
+#: What the shared test domain resolves to unless a test says otherwise:
+#: inside make_config's 10.0.5.0/24 range and not excluded.
+STAGING_IP = "10.0.5.10"
+
+
+def sequence_resolver(*answers: list[str]):
+    """Resolver that gives a different answer on each call, like a rebinding
+    DNS server with a zero TTL. The last answer repeats once the list runs out.
+    Records each name it was asked for in ``.calls``."""
+    remaining = list(answers)
+    calls: list[str] = []
+
+    def resolve(name: str) -> list[str]:
+        calls.append(name)
+        return remaining.pop(0) if len(remaining) > 1 else remaining[0]
+
+    resolve.calls = calls  # type: ignore[attr-defined]
+    return resolve
+
+
+def make_deps(cfg, *, auto_yes=False, prompt=no_human, resolver=None):
+    resolver = resolver or fake_resolver({"staging.example.com": [STAGING_IP]})
+    scope = ScopeGuard(cfg.scope, resolver=resolver)
     logger = build_logger(name="test", evidence_dir=cfg.reporting["evidence_dir"])
     approval = ApprovalGate(cfg.require_human_approval, auto_yes=auto_yes, logger=logger, prompt=prompt)
     evidence = EvidenceStore(cfg.reporting["evidence_dir"], cfg.reporting.get("redact_secrets", True), logger=logger)
