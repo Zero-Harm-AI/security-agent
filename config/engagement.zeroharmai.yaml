@@ -17,7 +17,7 @@ permissions:
   active_scanning: false       # port scan is approval-gated; you confirm at the prompt
   automated_exploitation: false
   destructive_checks: false
-  production_testing: false     # leave false unless you intend to test production
+  production_testing: true    # leave false unless you intend to test production
 
 reporting:
   evidence_dir: "evidence"

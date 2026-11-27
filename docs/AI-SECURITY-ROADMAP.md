@@ -29,7 +29,7 @@ design rule before any model code lands.
 | Item | Resource | Change | Effort |
 |---|---|---|---|
 | A1 ✅ | [Design Patterns for Securing LLM Agents against Prompt Injections](https://arxiv.org/abs/2506.08837), [CaMeL](https://arxiv.org/abs/2503.18813), [The lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/) | Adopt **plan-then-execute** in `AGENT-ARCHITECTURE.md`: a model may propose a plan from the engagement config only; target content is data and never selects the next action, a new target, or a tool argument without passing `ScopeGuard` and `ApprovalGate`. The gates stay outside the model. **Done:** see [section 4 of `AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md#4-design-rule-plan-then-execute-for-any-language-model). | S |
-| A2 | [PortSwigger: AI-powered scanner vulnerabilities](https://portswigger.net/web-security/llm-attacks/ai-powered-scanner-vulnerabilities) (labs 5–7) | Turn the three lab scenarios into guardrail tests: hostile target content tries to (1) trigger a destructive action, (2) exfiltrate the agent's secrets, (3) steer it to an internal host (SSRF). Assert that out-of-scope targets are refused, secrets are redacted in `report.json` and `audit.log`, and high-impact actions still need a human. | S–M |
+| A2 ✅ | [PortSwigger: AI-powered scanner vulnerabilities](https://portswigger.net/web-security/llm-attacks/ai-powered-scanner-vulnerabilities) (labs 5–7) | Turn the three lab scenarios into guardrail tests: hostile target content tries to (1) trigger a destructive action, (2) exfiltrate the agent's secrets, (3) steer it to an internal host (SSRF). Assert that out-of-scope targets are refused, secrets are redacted in `report.json` and `audit.log`, and high-impact actions still need a human. **Done:** [`tests/test_prompt_injection.py`](../tests/test_prompt_injection.py). The tests found and fixed three gaps: nmap output could name hosts outside the scanned target and have their ports fingerprinted (discovery now records them as out-of-scope candidates, not acted on), a non-numeric `portid` crashed the run (now skipped), and a newline in a banner could forge an `audit.log` record (messages are now kept on one line). Follow-up: pin a domain's resolved address into the nmap command to close DNS rebinding between preflight and the scan. | S–M |
 
 ## Phase B — Label findings with AI risk taxonomies
 
@@ -76,7 +76,7 @@ production:
 
 ## Order
 
-1. A1 (done), A2 — design rule and guardrail tests.
+1. A1 and A2 (done) — design rule and guardrail tests.
 2. B1 — taxonomy field.
 3. C1 and C3 against the lab targets, then C2 or C4 as engagements need them.
 4. D when an LLM loop is added.

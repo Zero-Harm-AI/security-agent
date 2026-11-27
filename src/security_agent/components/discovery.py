@@ -13,6 +13,7 @@ can be inspected and tested without executing anything.
 
 from __future__ import annotations
 
+import ipaddress
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -20,13 +21,26 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..approval import ActionRequest
+from ..config import parse_network
 from .base import Component, Finding
 
 _SCAN_TIMEOUT_SECONDS = 300
 
 
+def _valid_port(value: str | None) -> int | None:
+    """Return ``value`` as a TCP/UDP port number, or None if it is not one."""
+    try:
+        port = int(value or "")
+    except ValueError:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
 def parse_nmap_xml(xml_text: str) -> list[dict[str, Any]]:
     """Return one dict per open port in nmap ``-oX`` output.
+
+    Ports whose ``portid`` is not a number from 1 to 65535 are skipped, so text
+    in the output can never become part of a later ``-p`` argument.
 
     Raises ``ET.ParseError`` if the output is not XML.
     """
@@ -43,12 +57,15 @@ def parse_nmap_xml(xml_text: str) -> list[dict[str, Any]]:
             state = port.find("state")
             if state is None or state.get("state") != "open":
                 continue
+            portid = _valid_port(port.get("portid"))
+            if portid is None:
+                continue
             service = port.find("service")
             svc = service.attrib if service is not None else {}
             ports.append({
                 "host": address,
                 "hostname": hostname,
-                "port": int(port.get("portid", 0)),
+                "port": portid,
                 "protocol": port.get("protocol"),
                 "service": svc.get("name"),
                 "product": svc.get("product"),
@@ -60,6 +77,34 @@ def parse_nmap_xml(xml_text: str) -> list[dict[str, Any]]:
 class DiscoveryComponent(Component):
     phase = "discovery"
     required_tools = ("nmap",)
+
+    def host_in_target(self, target: str, host: str | None) -> bool:
+        """True if a host reported in scan output belongs to the scanned target.
+
+        Scan output is target content (rule 4 of the plan-then-execute design in
+        docs/AGENT-ARCHITECTURE.md): an address it names is only a candidate.
+
+        - IP or CIDR target: the address must fall inside the target and pass
+          the ScopeGuard.
+        - Domain target: the address is whatever the name resolved to, which the
+          target's owner controls. It is refused if excluded, or if it is a
+          loopback, link-local, or unspecified address (cloud metadata, the
+          agent's own machine) that the IP scope does not explicitly cover.
+        """
+        if host is None:
+            return True
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        net = parse_network(target)
+        if net is not None:
+            return addr.version == net.version and addr in net and self.scope.is_in_scope(host)
+        if self.scope.excluded_within(host):
+            return False
+        if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
+            return self.scope.is_in_scope(host)
+        return True
 
     def build_command(self, target: str, exclude: list[str] | None = None) -> list[str]:
         """Build a conservative nmap command for one target.
@@ -176,6 +221,22 @@ class DiscoveryComponent(Component):
         )]
         for p in open_ports:
             label = f"{p['host']}:{p['port']}/{p['protocol']}"
+            if not self.host_in_target(target, p["host"]):
+                # Recorded for the tester, never acted on: no "port" key, so the
+                # infrastructure phase does not pick it up.
+                self.logger.warning("discovery: scan output names out-of-scope host %s; not acted on", label)
+                findings.append(Finding(
+                    phase=self.phase, target=target,
+                    title=f"Out-of-scope host in scan output: {label} (not acted on)",
+                    confidence="inconclusive",
+                    evidence={
+                        "candidate_host": p["host"],
+                        "candidate_hostname": p["hostname"],
+                        "reported_port": p["port"],
+                        "reason": "address is outside the scanned target or the authorized scope",
+                    },
+                ))
+                continue
             service = " ".join(x for x in (p["service"], p["product"], p["version"]) if x)
             title = f"Open port {label}" + (f" ({service})" if service else "")
             self.logger.info("discovery: %s", title)

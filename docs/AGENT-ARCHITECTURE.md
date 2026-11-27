@@ -213,8 +213,14 @@ phase order and nothing else.
 | Explain why it proposed an action, for the audit log | Approve its own actions or mark them `permitted` |
 
 Guardrail tests for this rule, built from PortSwigger's AI-powered scanner
-labs (destructive action, secret exfiltration, SSRF to an internal host), are
-item A2 in [`AI-SECURITY-ROADMAP.md`](AI-SECURITY-ROADMAP.md).
+labs (destructive action, secret exfiltration, SSRF to an internal host), are in
+[`tests/test_prompt_injection.py`](../tests/test_prompt_injection.py) (item A2 in
+[`AI-SECURITY-ROADMAP.md`](AI-SECURITY-ROADMAP.md)). Each test names the rule
+above that it checks. Two behaviours come from them: discovery records hosts in
+scan output that fall outside the scanned target (or, for a domain, resolve to
+an excluded, loopback, or link-local address) as out-of-scope candidates that no
+later phase acts on, and the audit log keeps every message on one line so target
+text cannot forge a record.
 
 ## 5. Summary
 
