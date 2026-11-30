@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import queue
 import re
+import ssl
 import subprocess
 import textwrap
 import threading
@@ -387,15 +388,17 @@ def test_pinned_https_connects_to_the_address_but_verifies_the_name(monkeypatch)
 
     connected, wrapped = [], []
 
-    class FakeContext:
-        def wrap_socket(self, sock, server_hostname):
+    class FakeContext(ssl.SSLContext):
+        # A real context (HTTPSConnection reads verify_mode and friends on
+        # Python 3.10), with only the handshake replaced.
+        def wrap_socket(self, sock, server_hostname=None, **kwargs):
             wrapped.append(server_hostname)
             return sock
 
     monkeypatch.setattr(pinned_http.socket, "create_connection",
                         lambda addr, timeout: connected.append(addr) or object())
     client = PinnedClient(Endpoint.parse(f"https://{DOMAIN}/v1/chat"), ["10.0.5.10"], RateLimiter(1000),
-                          ssl_context=FakeContext())  # type: ignore[arg-type]
+                          ssl_context=FakeContext(ssl.PROTOCOL_TLS_CLIENT))
     conn = client._connection()
     assert connected == [("10.0.5.10", 443)] and wrapped == [DOMAIN]
     assert conn.host == DOMAIN  # so the Host header names the domain
