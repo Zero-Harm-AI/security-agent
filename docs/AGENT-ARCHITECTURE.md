@@ -295,10 +295,6 @@ passive rules over it. ZAP's own outbound proxy points at a sink inside the
 agent, which refuses every connection with 403 and records it, so ZAP cannot
 reach the target or anything else.
 
-![ZAP passive scan setup: the agent crawls the target directly; ZAP only analyzes the HAR file](images/zap-passive-setup.png)
-
-The same diagram in Mermaid (GitHub renders it):
-
 ```mermaid
 flowchart TB
     subgraph local["Your machine (127.0.0.1)"]
