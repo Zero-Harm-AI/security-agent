@@ -295,97 +295,77 @@ passive rules over it. ZAP's own outbound proxy points at a sink inside the
 agent, which refuses every connection with 403 and records it, so ZAP cannot
 reach the target or anything else.
 
+![ZAP passive scan setup: the agent crawls the target directly; ZAP only analyzes the HAR file](images/zap-passive-setup.png)
+
+The same diagram in Mermaid (GitHub renders it):
+
 ```mermaid
-flowchart LR
-    subgraph local["Agent's machine (127.0.0.1)"]
-        crawler["security-agent<br/>web_crawl.py: crawls, GET only<br/>zap_passive.py: drives ZAP"]
-        har[("HAR file<br/>evidence/artifacts/")]
-        zap["ZAP daemon<br/>-daemon -silent<br/>passive rules only"]
-        sink["Sink<br/>403 + records attempt"]
+flowchart TB
+    subgraph local["Your machine (127.0.0.1)"]
+        agent["<b>security-agent</b><br/>web_crawl.py (GET only)"]
+        har["<b>HAR file (evidence)</b>"]
+        zap["<b>ZAP daemon</b><br/>passive rules only"]
+        sink["<b>Sink</b><br/>403 + logs attempt"]
     end
-    target["Target app<br/>pinned, in-scope IP"]
+    target["<b>Target app</b><br/>pinned, in-scope IP"]
 
-    crawler -- "1. HTTP(S) to the pinned IP<br/>scope check, rate limit, budget" --> target
-    crawler -- "2. save traffic" --> har
-    crawler -- "3. API importHar(filePath)" --> zap
-    har -. "ZAP reads the file<br/>(no requests re-sent)" .-> zap
-    zap -- "4. alerts via API" --> crawler
-    zap -- "any outbound request<br/>(upstream proxy = sink)" --> sink
+    agent -- "1. direct HTTPS, scoped + rate-limited" --> target
+    agent -- "2. save traffic" --> har
+    har -- "3. API importHar" --> zap
+    zap -- "4. alerts back to agent" --> agent
+    zap -- "upstream proxy = sink,<br/>so it can never reach the target" --> sink
+
+    classDef agentC fill:#e8f1fb,stroke:#2b6cb0,color:#1a4a80
+    classDef harC fill:#e3f4ee,stroke:#2f855a,color:#1d5a40
+    classDef zapC fill:#fbefdc,stroke:#8a5a1c,color:#6b4410
+    classDef sinkC fill:#fbe9ea,stroke:#c0392b,color:#8b1e1e
+    classDef targetC fill:#eaf5e0,stroke:#4a7c1f,color:#335c12
+    class agent agentC
+    class har harC
+    class zap zapC
+    class sink sinkC
+    class target targetC
 ```
 
-The same flow in plain text:
+**Order of a run** (`ZapPassiveCheck.run` in `components/zap_passive.py`):
 
 ```
-+-------------------- Agent's machine (127.0.0.1) --------------------+
-|                                                                     |
-|  security-agent                                                     |      +------------------+
-|    web_crawl.py (GET only) ------ 1. HTTP(S), scope-checked, -------+----> |    Target app    |
-|      |                              rate-limited, pinned IP         |      | (pinned, in-scope|
-|      | 2. save traffic                                              |      |       IP)        |
-|      v                                                              |      +------------------+
-|  HAR file (evidence/artifacts/)                                     |
-|      |                                                              |
-|      | 3. zap_passive.py: API importHar(filePath)                   |
-|      v                                                              |
-|  ZAP daemon (passive rules only) --- 4. alerts via API ---> agent   |
-|      |                                                              |
-|      | any outbound request (upstream proxy = sink)                 |
-|      v                                                              |
-|  Sink: answers 403 and records the attempt                          |
-+---------------------------------------------------------------------+
+agent ──(1) start sink ─────────────► 127.0.0.1:S
+agent ──(2) start ZAP daemon ───────► 127.0.0.1:Z (API)
+agent ──(3) API: setHttpProxy 127.0.0.1:S, then read it back to confirm
+agent ──(4) Crawler.run() ──────────► target's pinned IP:443/80
+              (PinnedClient; Host header and TLS name = the domain)
+agent ──(5) write HAR file to evidence/artifacts/
+agent ──(6) API: importHar(filePath=<that file>) ─► ZAP reads the file from disk
+agent ──(7) API: recordsToScan / numberOfMessages / alerts
+agent ──(8) API: shutdown; stop the sink
+
+ZAP ──(any outbound request)──► 127.0.0.1:S sink ──► 403, recorded as a finding
 ```
 
-**Order of a run.** Where the passive scan sits in the whole pipeline
-(`agent.py`):
+Notes on the steps:
 
-1. **Preflight**, before anything is sent: config validation (including the
-   `webapp` section), the tool table (ZAP is listed under `webapp.zap_command`
-   when start URLs are set), the time window, and a scope check of every
-   start URL's host and every AI endpoint's host.
-2. Every configured target passes `ScopeGuard.require`.
-3. Phases run in order, each after a time-window check: **discovery**,
-   **infrastructure**, **webapp**, **automation** (a stub, skipped).
-   **Reporting** always runs last, even after an abort.
-4. Inside **webapp**: the passive web scan first, then garak for each LLM
-   endpoint, then mcp-scanner for each MCP server. All of them share one
-   `RateLimiter`.
-
-The passive web scan itself (`ZapPassiveCheck.run`):
-
-1. Each start URL's host must pass `ScopeGuard.require`; otherwise the run
-   aborts.
-2. One approval request. If it is denied, nothing is sent and ZAP is not
-   started.
-3. If the ZAP launcher is not found, an inconclusive finding is recorded and
-   nothing is sent.
-4. Start the sink on 127.0.0.1.
-5. Start the ZAP daemon (`-daemon -silent`, throwaway `-dir`, API on
-   127.0.0.1 with a random key) and wait for its API to answer.
-6. Point ZAP's upstream proxy at the sink and read the setting back. If ZAP
-   does not confirm it, stop here: no crawl.
-7. Crawl. The queue starts with the start URLs (plus `/robots.txt` and
-   `/sitemap.xml` when `fetch_robots` is on). Before each request: request
-   budget, time window, pin the host (once per host), wait on the rate
-   limiter. Then one GET to the pinned IP. Each link, redirect or sitemap
-   entry found is scope-checked and matched against `skip_url_patterns`
-   before it is queued.
-8. Save the traffic as a HAR file in `evidence/artifacts/`.
-9. API `importHar` with the file's path. ZAP reads the file; nothing is
-   re-sent.
-10. Wait until ZAP's passive scanner has no records left (or the timeout).
-11. Check that ZAP imported messages; if none, the scan is reported as not
-    finished rather than clean.
-12. Read the alerts and save them as JSON in `evidence/artifacts/`.
-13. Shut ZAP down, delete its temporary home, stop the sink.
-14. Build findings: refused addresses, dropped out-of-scope links, any sink
-    hit, one per (host, ZAP rule, risk), and a summary. The webapp phase
-    records them in the evidence store.
+- Before step 1, each start URL's host must pass `ScopeGuard.require` (or the
+  run aborts), one approval request must pass, and the ZAP launcher must be
+  found. If any of these fails, nothing is sent and ZAP is not started.
+- Step 3: if ZAP does not confirm the proxy setting, the run stops there,
+  before any request to the target.
+- Step 4: the port is the one in the URL (443 or 80 by default). Before each
+  request the crawler checks the request budget and time window, pins the host
+  (once per host) and waits on the rate limiter. Each link it finds is
+  scope-checked and matched against `skip_url_patterns` before it is queued.
+- Step 7: if ZAP imported no messages, the scan is reported as not finished
+  rather than clean. The alerts are also saved as JSON in
+  `evidence/artifacts/`.
+- Step 8: ZAP's temporary home directory is deleted too.
+- In the whole pipeline, this runs inside the **webapp** phase (after
+  discovery and infrastructure), before the garak and mcp-scanner checks,
+  sharing one `RateLimiter` with them. Reporting always runs last.
 
 The ZAP API and the sink both listen on 127.0.0.1, on random free ports. The
 agent calls the API with a random key, and only ever passes it the sink's
 address, the HAR file's path and paging numbers: never a target URL or IP to
-fetch. Before the crawl starts, the agent reads ZAP's proxy setting back and
-stops if it does not point at the sink.
+fetch.
 
 **CI needs no ZAP.** `tests/test_webapp_zap.py` replaces the ZAP process with
 a fake that serves ZAP's JSON API on the port from the command line, imports
