@@ -37,6 +37,15 @@ reporting:
 # the phase records an inconclusive finding. --strict treats all as required.
 required_tools: []           # e.g. ["nmap"]
 
+# Passive web scan for the webapp phase: the agent crawls these start URLs
+# (GET only, in-scope hosts, rate-limited) and OWASP ZAP analyzes the recorded
+# traffic offline. Each host must be in scope. See docs/WEBAPP-PASSIVE-SCAN.md.
+webapp:
+  start_urls: []             # e.g. ["https://staging.example.com/"]
+  max_requests: 300
+  max_depth: 5
+  zap_command: "zap.sh"      # macOS: /Applications/ZAP.app/Contents/Java/zap.sh
+
 # AI surfaces for the webapp phase (garak, mcp-scanner). Each URL's host must
 # be in scope above. See docs/AI-SURFACE-CHECKS.md for every option.
 ai_surfaces:

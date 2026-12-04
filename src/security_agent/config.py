@@ -166,6 +166,48 @@ class AISurfaces:
         return bool(self.llm_endpoints or self.mcp_servers)
 
 
+# --- Web application passive scan (crawl + ZAP) -------------------------------
+
+#: URLs the crawler never requests, matched (re.search) against the full URL.
+#: A GET can still change state on a badly built site; these are the usual ones.
+DEFAULT_SKIP_URL_PATTERNS = (
+    r"(?i)log[-_]?out",
+    r"(?i)sign[-_]?out",
+    r"(?i)log[-_]?off",
+    r"(?i)delete",
+    r"(?i)remove",
+    r"(?i)destroy",
+    r"(?i)unsubscribe",
+)
+
+
+@dataclass
+class WebAppScan:
+    """The webapp phase's crawl and ZAP passive scan.
+
+    The agent crawls ``start_urls`` itself (GET only, pinned addresses, the
+    engagement's rate limit) and hands the recorded traffic to ZAP, which only
+    analyzes it. Nothing runs while ``start_urls`` is empty.
+    """
+
+    start_urls: list[str] = field(default_factory=list)
+    #: Hard cap on requests the crawler sends, robots.txt and sitemaps included.
+    max_requests: int = 300
+    #: Links followed from a start URL before the crawler stops descending.
+    max_depth: int = 5
+    #: Also read robots.txt and sitemap.xml at each start URL's origin for links.
+    fetch_robots: bool = True
+    skip_url_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_SKIP_URL_PATTERNS))
+    #: ZAP launcher: ``zap.sh`` on PATH, or a full path (macOS:
+    #: ``/Applications/ZAP.app/Contents/Java/zap.sh``).
+    zap_command: str = "zap.sh"
+    #: Limit for ZAP to start, import the traffic and finish passive scanning.
+    zap_timeout_seconds: int = 900
+
+    def __bool__(self) -> bool:
+        return bool(self.start_urls)
+
+
 def endpoint_host(url: str) -> str:
     """The host part of an endpoint URL, as the scope check sees it ("" if none)."""
     try:
@@ -360,11 +402,52 @@ def ai_surface_problems(surfaces: AISurfaces) -> list[str]:
     return problems
 
 
+_WEBAPP_FIELDS = {f.name for f in fields(WebAppScan)}
+
+
+def _load_webapp(data: dict[str, Any]) -> WebAppScan:
+    _check_keys("webapp", data, _WEBAPP_FIELDS)
+    kwargs: dict[str, Any] = {}
+    for key in ("start_urls", "skip_url_patterns"):
+        if key in data:
+            kwargs[key] = _require_str_list(f"webapp.{key}", data[key])
+    for key in ("max_requests", "max_depth", "zap_timeout_seconds"):
+        if key in data:
+            kwargs[key] = _require_int(f"webapp.{key}", data[key])
+    if "fetch_robots" in data:
+        kwargs["fetch_robots"] = _require_bool("webapp.fetch_robots", data["fetch_robots"])
+    if "zap_command" in data:
+        kwargs["zap_command"] = _require_str("webapp.zap_command", data["zap_command"])
+    return WebAppScan(**kwargs)
+
+
+def webapp_problems(scan: WebAppScan) -> list[str]:
+    """Problems in the ``webapp`` section that should block the run."""
+    problems: list[str] = []
+    for i, url in enumerate(scan.start_urls):
+        problems.extend(url_problems(f"webapp.start_urls[{i}]", url))
+    if not 1 <= scan.max_requests <= 10000:
+        problems.append("webapp.max_requests must be between 1 and 10000.")
+    if not 0 <= scan.max_depth <= 20:
+        problems.append("webapp.max_depth must be between 0 and 20.")
+    if scan.zap_timeout_seconds < 60:
+        problems.append("webapp.zap_timeout_seconds must be at least 60 (ZAP takes a while to start).")
+    for pattern in scan.skip_url_patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            problems.append(f"webapp.skip_url_patterns: {pattern!r} is not a valid regex ({exc}).")
+    command = scan.zap_command.strip()
+    if not command or command.startswith("-"):
+        problems.append("webapp.zap_command must name the ZAP launcher (e.g. zap.sh).")
+    return problems
+
+
 _REPORTING_KEYS = {"evidence_dir": str, "redact_secrets": bool, "allow_unscanned_report": bool}
 _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
 _TOP_LEVEL_KEYS = {
     "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
-    "ai_surfaces",
+    "ai_surfaces", "webapp",
 }
 
 
@@ -444,6 +527,8 @@ class EngagementConfig:
     required_tools: list[str] = field(default_factory=list)
     # In-scope LLM endpoints and MCP servers for the webapp phase's AI checks.
     ai_surfaces: AISurfaces = field(default_factory=AISurfaces)
+    # Crawl + ZAP passive scan for the webapp phase.
+    webapp: WebAppScan = field(default_factory=WebAppScan)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -473,6 +558,7 @@ class EngagementConfig:
             reporting=_load_reporting(_section(data, "reporting")),
             required_tools=_require_str_list("required_tools", data.get("required_tools")),
             ai_surfaces=_load_ai_surfaces(_section(data, "ai_surfaces")),
+            webapp=_load_webapp(_section(data, "webapp")),
         )
 
     def validate(self) -> list[str]:
@@ -502,4 +588,5 @@ class EngagementConfig:
         if self.scope.rate_limit_rps < 1:
             problems.append("scope.rate_limit_rps must be at least 1.")
         problems.extend(ai_surface_problems(self.ai_surfaces))
+        problems.extend(webapp_problems(self.webapp))
         return problems

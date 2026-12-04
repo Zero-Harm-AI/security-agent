@@ -5,9 +5,10 @@ The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](docs/
 only ever acts within a pre-approved engagement scope, proposes bounded actions,
 and defers to a human for anything beyond its standing permissions. The
 discovery, infrastructure and reporting phases are implemented. The webapp
-phase runs the AI surface checks (garak against LLM endpoints, mcp-scanner
-against MCP servers) when the engagement lists them; the rest of it and the
-automation phase are still stubs.
+phase runs a passive web scan (the agent crawls, OWASP ZAP analyzes the
+recorded traffic) and the AI surface checks (garak against LLM endpoints,
+mcp-scanner against MCP servers) when the engagement lists them. Active web
+testing and the automation phase are still to do.
 
 ## Layout
 
@@ -33,7 +34,9 @@ security-agent/
 │   └── components/              # One module per workflow phase
 │       ├── discovery.py         # Implemented: gated nmap discovery
 │       ├── infrastructure.py    # Implemented: gated nmap -sV on discovered ports
-│       ├── webapp.py            # AI surface checks only (ZAP not built yet)
+│       ├── webapp.py            # Passive web scan + AI surface checks
+│       ├── web_crawl.py         # GET-only crawl over pinned addresses, recorded as HAR
+│       ├── zap_passive.py       # ZAP passive rules over the HAR; ZAP kept off the network
 │       ├── ai_llm.py            # C1: garak via a loopback relay
 │       ├── ai_mcp.py            # C3: MCP metadata fetch + mcp-scanner
 │       ├── automation.py        # Stub
@@ -67,8 +70,13 @@ Linux. You do **not** need a Linux machine.
     cisco-ai-mcp-scanner`. They are only checked for when the engagement lists
     an LLM endpoint or an MCP server; see
     [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md).
-  - Tools used by the not-yet-implemented phases (OWASP ZAP, mitmproxy,
-    Playwright, Wireshark, …) are likewise cross-platform.
+  - **OWASP ZAP** 2.12+ (webapp phase, passive web scan) needs Java 17+. On
+    macOS, `brew install --cask zap` and set `webapp.zap_command` to
+    `/Applications/ZAP.app/Contents/Java/zap.sh`. It is only checked for when
+    the engagement lists `webapp.start_urls`; see
+    [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
+  - Tools used by the not-yet-implemented work (mitmproxy, Playwright,
+    Wireshark, …) are likewise cross-platform.
 
 A few specialized tools in the broader architecture (e.g. **masscan**,
 **OpenVAS**) are easiest to run on Linux or in Docker. They are optional add-ons,
@@ -182,10 +190,18 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   Top 10 `OWASP-LLM01`, OWASP Agentic Top 10 `ASI01`, MITRE ATLAS
   `AML.T0051`); `report.json` indexes tagged findings by ID under `taxonomy`,
   with each ID's framework and name. Unknown IDs are kept as given.
-- **webapp** — runs only the AI surface checks listed under `ai_surfaces`
-  (garak against LLM endpoints, mcp-scanner against MCP servers); see
-  [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md). Without them the
-  phase is skipped. The ZAP passive spider is not built yet.
+- **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
+  crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
+  request budget) and OWASP ZAP runs its passive rules over the recorded
+  traffic without sending anything (see
+  [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md)). Then the AI
+  surface checks listed under `ai_surfaces` (garak against LLM endpoints,
+  mcp-scanner against MCP servers; see
+  [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md)). With neither
+  configured the phase is skipped. Active web testing is not built. ZAP's own
+  spider is deliberately not used, because it would bypass the scope check,
+  DNS pinning and rate limit; see "Why not ZAP's spider?" in
+  [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
 - **automation** — still a stub; see below.
 
 Approval rules: actions within standing permissions pass (or prompt, if

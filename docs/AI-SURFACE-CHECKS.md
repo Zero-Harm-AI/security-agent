@@ -8,8 +8,10 @@ explicitly under `ai_surfaces` in the engagement config:
 | C1 | [garak](https://github.com/NVIDIA/garak) (Apache-2.0) | Sends prompt-injection and data-exfiltration probes to an LLM endpoint and scores the replies. | Active. Runs when `active_scanning` is permitted or a human approves. An endpoint with `can_take_actions: true` always needs a human. |
 | C3 | [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco, Apache-2.0) | Reads an MCP server's tool and prompt metadata and scans it for tool poisoning, prompt injection and exfiltration patterns. Also flags tools whose description names another tool (shadowing). | A metadata read (`initialize`, `tools/list`, `prompts/list`, `resources/list`). The client refuses every other method, so it never calls a tool. |
 
-The rest of the webapp phase (ZAP passive spider) is not built yet. With no
-`ai_surfaces` configured, the phase is skipped as before.
+The webapp phase also runs a passive web scan (crawl + ZAP) when
+`webapp.start_urls` is set; see [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md).
+It runs first and shares the phase's rate limiter with these checks. With
+neither configured, the phase is skipped.
 
 ## Guardrails
 

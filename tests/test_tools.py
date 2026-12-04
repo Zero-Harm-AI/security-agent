@@ -14,16 +14,17 @@ def _which(found: dict[str, str]):
 
 
 #: The phases whose tools are needed by every engagement. The webapp phase's
-#: tools depend on ai_surfaces (see tests/test_webapp_ai.py).
+#: tools depend on webapp and ai_surfaces (see tests/test_webapp_ai.py and
+#: tests/test_webapp_zap.py).
 CORE = (DiscoveryComponent, InfrastructureComponent)
 
 
 def test_phases_declare_their_tools():
     assert DiscoveryComponent.required_tools == ("nmap",)
     assert InfrastructureComponent.required_tools == ("nmap",)
-    assert WebAppComponent.required_tools == ("garak", "mcp-scanner")
+    assert WebAppComponent.required_tools == ("zap.sh", "garak", "mcp-scanner")
     declared = {tool for phase in PHASES for tool in phase.required_tools}
-    assert declared == {"nmap", "garak", "mcp-scanner"}
+    assert declared == {"nmap", "zap.sh", "garak", "mcp-scanner"}
 
 
 def test_check_groups_phases_per_tool():

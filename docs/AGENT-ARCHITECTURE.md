@@ -22,7 +22,7 @@ safety gates**. Its main parts:
 | `EngagementConfig` | `src/security_agent/config.py` | Typed, validated engagement policy: who authorized it, the scope (domains, IP ranges, exclusions, time windows, rate limit), and off-by-default permissions. The single source of truth for what is authorized. |
 | `ScopeGuard` | `src/security_agent/scope.py` | Fail-closed target gate. Anything not explicitly in scope is denied; exclusions (domains, IPs, CIDRs) override everything and are handed to tools for ranges that contain them. Also enforces time windows and checks where in-scope domains resolve; `pin` resolves a domain once at scan time and returns the checked addresses that tools are given instead of the name (DNS-rebinding defense). Enforces *where* and *when* the agent may act. |
 | `ApprovalGate` | `src/security_agent/approval.py` | Human-in-the-loop gate. The agent proposes bounded actions; a human confirms anything beyond standing permissions. High-impact actions always need a human, even with `--auto-approve`. Denies by default and logs every decision. Enforces *whether* an action may run. |
-| `components/` | `src/security_agent/components/` | One module per workflow phase (`discovery`, `infrastructure`, `webapp`, `automation`, `reporting`). The orchestrator scope-checks every target before any phase runs, and each phase re-checks anything it derives itself. `discovery` (gated nmap scan, parsed into per-port findings), `infrastructure` (gated service/version fingerprinting of discovery's open ports), and `reporting` are implemented; `webapp` runs only the AI surface checks (`ai_llm`: garak through a loopback relay; `ai_mcp`: MCP metadata + mcp-scanner, see [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)); `automation` is a stub. |
+| `components/` | `src/security_agent/components/` | One module per workflow phase (`discovery`, `infrastructure`, `webapp`, `automation`, `reporting`). The orchestrator scope-checks every target before any phase runs, and each phase re-checks anything it derives itself. `discovery` (gated nmap scan, parsed into per-port findings), `infrastructure` (gated service/version fingerprinting of discovery's open ports), and `reporting` are implemented; `webapp` runs a passive web scan (`web_crawl`: GET-only crawl over pinned addresses; `zap_passive`: ZAP passive rules over the recorded HAR with ZAP kept off the network, see [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)) and the AI surface checks (`ai_llm`: garak through a loopback relay; `ai_mcp`: MCP metadata + mcp-scanner, see [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)); `automation` is a stub. |
 | `Agent` | `src/security_agent/agent.py` | Orchestrator + CLI entry point. Validates config in preflight, then runs the five components in a fixed order. |
 | Tool preflight | `src/security_agent/tools.py` | Components declare the executables they shell out to (`required_tools`, e.g. `nmap`). Preflight looks each up on `PATH`, prints and audit-logs a found/missing table, and warns by default (the phase still records an `inconclusive` finding mid-run). Tools in the config's `required_tools`, or all of them with `--strict`, block the run. `--check` prints only the table and exits. |
 
@@ -273,6 +273,127 @@ disclosing its data to another service, and the evidence would no longer stay
 local. For the same reason, mcp-scanner's `api` and `llm` analyzers are off
 by default; when an engagement turns them on, the approval prompt says that
 the metadata leaves the machine.
+
+**Passive web scan: the agent crawls, ZAP only analyzes.** The same rule
+applies to OWASP ZAP. ZAP's own spider would resolve names itself and, for
+HTTPS behind a forward proxy, hide each request inside a tunnel, so the rate
+limit and the per-URL scope check would rest on ZAP's settings. Instead the
+agent crawls (GET only, every URL scope-checked, pinned addresses, shared rate
+limit, request budget) and records the traffic as HAR. ZAP imports that file
+without re-sending it and runs only its passive rules. Its upstream proxy is a
+loopback sink that refuses and records anything it tries to send, and the scan
+stops before crawling if ZAP does not confirm that setting. Details:
+[`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md).
+
+**ZAP is not in the traffic path.** ZAP is usually run as an intercepting
+proxy between a browser and the application under test. It is not used that
+way here: nothing is sent through ZAP. The agent's crawler
+(`components/web_crawl.py`) connects to the target directly, through the
+scope check, the DNS pinning and the rate limit, and records the traffic in a
+HAR file. ZAP (`components/zap_passive.py`) only reads that file and runs its
+passive rules over it. ZAP's own outbound proxy points at a sink inside the
+agent, which refuses every connection with 403 and records it, so ZAP cannot
+reach the target or anything else.
+
+```mermaid
+flowchart LR
+    subgraph local["Agent's machine (127.0.0.1)"]
+        crawler["security-agent<br/>web_crawl.py: crawls, GET only<br/>zap_passive.py: drives ZAP"]
+        har[("HAR file<br/>evidence/artifacts/")]
+        zap["ZAP daemon<br/>-daemon -silent<br/>passive rules only"]
+        sink["Sink<br/>403 + records attempt"]
+    end
+    target["Target app<br/>pinned, in-scope IP"]
+
+    crawler -- "1. HTTP(S) to the pinned IP<br/>scope check, rate limit, budget" --> target
+    crawler -- "2. save traffic" --> har
+    crawler -- "3. API importHar(filePath)" --> zap
+    har -. "ZAP reads the file<br/>(no requests re-sent)" .-> zap
+    zap -- "4. alerts via API" --> crawler
+    zap -- "any outbound request<br/>(upstream proxy = sink)" --> sink
+```
+
+The same flow in plain text:
+
+```
++-------------------- Agent's machine (127.0.0.1) --------------------+
+|                                                                     |
+|  security-agent                                                     |      +------------------+
+|    web_crawl.py (GET only) ------ 1. HTTP(S), scope-checked, -------+----> |    Target app    |
+|      |                              rate-limited, pinned IP         |      | (pinned, in-scope|
+|      | 2. save traffic                                              |      |       IP)        |
+|      v                                                              |      +------------------+
+|  HAR file (evidence/artifacts/)                                     |
+|      |                                                              |
+|      | 3. zap_passive.py: API importHar(filePath)                   |
+|      v                                                              |
+|  ZAP daemon (passive rules only) --- 4. alerts via API ---> agent   |
+|      |                                                              |
+|      | any outbound request (upstream proxy = sink)                 |
+|      v                                                              |
+|  Sink: answers 403 and records the attempt                          |
++---------------------------------------------------------------------+
+```
+
+**Order of a run.** Where the passive scan sits in the whole pipeline
+(`agent.py`):
+
+1. **Preflight**, before anything is sent: config validation (including the
+   `webapp` section), the tool table (ZAP is listed under `webapp.zap_command`
+   when start URLs are set), the time window, and a scope check of every
+   start URL's host and every AI endpoint's host.
+2. Every configured target passes `ScopeGuard.require`.
+3. Phases run in order, each after a time-window check: **discovery**,
+   **infrastructure**, **webapp**, **automation** (a stub, skipped).
+   **Reporting** always runs last, even after an abort.
+4. Inside **webapp**: the passive web scan first, then garak for each LLM
+   endpoint, then mcp-scanner for each MCP server. All of them share one
+   `RateLimiter`.
+
+The passive web scan itself (`ZapPassiveCheck.run`):
+
+1. Each start URL's host must pass `ScopeGuard.require`; otherwise the run
+   aborts.
+2. One approval request. If it is denied, nothing is sent and ZAP is not
+   started.
+3. If the ZAP launcher is not found, an inconclusive finding is recorded and
+   nothing is sent.
+4. Start the sink on 127.0.0.1.
+5. Start the ZAP daemon (`-daemon -silent`, throwaway `-dir`, API on
+   127.0.0.1 with a random key) and wait for its API to answer.
+6. Point ZAP's upstream proxy at the sink and read the setting back. If ZAP
+   does not confirm it, stop here: no crawl.
+7. Crawl. The queue starts with the start URLs (plus `/robots.txt` and
+   `/sitemap.xml` when `fetch_robots` is on). Before each request: request
+   budget, time window, pin the host (once per host), wait on the rate
+   limiter. Then one GET to the pinned IP. Each link, redirect or sitemap
+   entry found is scope-checked and matched against `skip_url_patterns`
+   before it is queued.
+8. Save the traffic as a HAR file in `evidence/artifacts/`.
+9. API `importHar` with the file's path. ZAP reads the file; nothing is
+   re-sent.
+10. Wait until ZAP's passive scanner has no records left (or the timeout).
+11. Check that ZAP imported messages; if none, the scan is reported as not
+    finished rather than clean.
+12. Read the alerts and save them as JSON in `evidence/artifacts/`.
+13. Shut ZAP down, delete its temporary home, stop the sink.
+14. Build findings: refused addresses, dropped out-of-scope links, any sink
+    hit, one per (host, ZAP rule, risk), and a summary. The webapp phase
+    records them in the evidence store.
+
+The ZAP API and the sink both listen on 127.0.0.1, on random free ports. The
+agent calls the API with a random key, and only ever passes it the sink's
+address, the HAR file's path and paging numbers: never a target URL or IP to
+fetch. Before the crawl starts, the agent reads ZAP's proxy setting back and
+stops if it does not point at the sink.
+
+**CI needs no ZAP.** `tests/test_webapp_zap.py` replaces the ZAP process with
+a fake that serves ZAP's JSON API on the port from the command line, imports
+the HAR file and raises a few passive-style alerts. The target is a small
+HTTP server on 127.0.0.1 behind fake DNS. The scope checks, pinning, rate
+limiter, crawler, sink and API client all run for real; only ZAP itself is
+faked. A real ZAP is only needed for an actual run (see the lab smoke test in
+[`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)).
 
 ## 6. Summary
 

@@ -15,6 +15,11 @@ logged, so they stream to the live status page.
 
 Like discovery, a domain target is resolved once at scan time and nmap is given
 the checked IP addresses, never the name (see ``discovery.nmap_scan_args``).
+
+Scan output is target content, so every host it reports is checked with the same
+rule discovery uses (``DiscoveryComponent.host_in_target``). A host outside the
+scanned target is dropped, logged as a warning to the audit log, and listed in
+the summary finding's ``out_of_scope_hosts``; no service finding is recorded for it.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from typing import Any
 
 from ..approval import ActionRequest
 from .base import Component, Finding
-from .discovery import address_groups, nmap_scan_args, parse_nmap_xml
+from .discovery import DiscoveryComponent, address_groups, nmap_scan_args, parse_nmap_xml
 
 _SCAN_TIMEOUT_SECONDS = 300
 
@@ -35,6 +40,9 @@ _SCAN_TIMEOUT_SECONDS = 300
 class InfrastructureComponent(Component):
     phase = "infrastructure"
     required_tools = ("nmap",)
+
+    # Same in-target check as discovery, so the two phases cannot drift apart.
+    host_in_target = DiscoveryComponent.host_in_target
 
     def open_ports_by_target(self) -> dict[str, list[int]]:
         """Map each discovery target to the TCP ports found open on it.
@@ -182,9 +190,26 @@ class InfrastructureComponent(Component):
                 evidence=summary_evidence,
             )]
 
+        in_target: list[dict[str, Any]] = []
+        dropped: list[str] = []
+        for s in services:
+            if self.host_in_target(target, s["host"], pinned):
+                in_target.append(s)
+                continue
+            label = f"{s['host']}:{s['port']}/{s['protocol']}"
+            # Never recorded as a service: the address is a claim in target
+            # content, not something this engagement is authorized to test.
+            self.logger.warning(
+                "infrastructure: scan output names out-of-scope host %s; dropped", label
+            )
+            dropped.append(label)
+        services = in_target
+
         identified = [s for s in services if s.get("product") or s.get("version")]
         summary_evidence["services"] = len(services)
         summary_evidence["identified"] = len(identified)
+        if dropped:
+            summary_evidence["out_of_scope_hosts"] = dropped
         self.logger.info(
             "infrastructure: %s — identified %d of %d service(s)", target, len(identified), len(services)
         )

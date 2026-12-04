@@ -42,8 +42,10 @@ design rule before any model code lands.
 The roadmap first planned these after the ZAP passive spider. C1 and C3 turned
 out not to need it: the engagement names its LLM endpoints and MCP servers under
 `ai_surfaces`, so nothing has to be crawled to find them, and crawled URLs would
-be target-supplied input anyway. ZAP is still to do for the rest of the webapp
-phase. Each check runs only when the engagement lists the surface and authorizes
+be target-supplied input anyway. The ZAP passive scan has since landed too
+(the agent crawls, ZAP only analyzes; see
+[`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)); it does not feed these
+checks, which still use only the configured endpoints. Each check runs only when the engagement lists the surface and authorizes
 it. Usage, guardrails and lab setup: [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md).
 
 | Item | Resource | Check | License | Effort |
@@ -84,6 +86,6 @@ production:
 2. B1 (done) — taxonomy field.
 3. C1 and C3 (done; run them against the lab targets per
    [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C2 or C4 as
-   engagements need them, and the ZAP passive spider for the rest of the
-   webapp phase.
+   engagements need them. The ZAP passive scan (done, outside the roadmap's
+   AI items) covers general web weaknesses in the same phase.
 4. D when an LLM loop is added.
