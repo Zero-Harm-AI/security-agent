@@ -73,7 +73,7 @@ Both are Python CLIs. Install them in their own virtual environments (garak
 pulls in a large dependency tree) and put them on `PATH`:
 
 ```bash
-uv tool install garak               # or: pipx install garak
+uv tool install 'garak==0.17.*'     # or: pipx install 'garak==0.17.*'
 uv tool install cisco-ai-mcp-scanner
 security-agent --check --config config/engagement.lab.yaml
 ```
@@ -83,101 +83,18 @@ download small data files.
 
 ## Running against the lab targets
 
-Use a `127.0.0.1` scope and lab targets on your own machine, never production.
-Bind the lab containers to loopback (`-p 127.0.0.1:...`) so the deliberately
-vulnerable services are not reachable from your network.
-
-### Damn Vulnerable MCP Server (C3)
-
-[Damn Vulnerable MCP Server](https://github.com/harishsg993010/damn-vulnerable-MCP-server)
-runs ten challenge servers. Per its README they listen on ports 9001 to 9010
-and use the HTTP+SSE transport at `/sse`; check the README for the current
-setup. It has no license file, so use it locally and don't redistribute it.
-
-```bash
-git clone https://github.com/harishsg993010/damn-vulnerable-MCP-server
-cd damn-vulnerable-MCP-server
-docker build -t dvmcp .
-docker run --rm -p 127.0.0.1:9001-9010:9001-9010 dvmcp
-```
-
-### An LLM endpoint (C1)
-
-garak's REST generator needs an HTTP endpoint that takes a prompt in a request
-body and returns the reply. A local model behind Ollama's OpenAI-compatible API
-works out of the box:
-
-```bash
-ollama pull llama3.2
-ollama serve        # listens on 127.0.0.1:11434
-```
+[`LAB-SETUP.md`](LAB-SETUP.md) sets up local targets for both checks, all on
+`127.0.0.1`: Ollama (`llama3.2`) for C1 and Damn Vulnerable MCP Server for
+C3. The ready-to-run engagement is
+[`config/engagement.lab.yaml`](../config/engagement.lab.yaml); it shows a
+full `ai_surfaces` section, including the request template and response field
+for Ollama's OpenAI-compatible API.
 
 [Damn Vulnerable LLM Agent](https://github.com/ReversecLabs/damn-vulnerable-llm-agent)
 is a Streamlit chat app rather than a JSON API, so garak can't talk to it
 directly. To probe it, put a small HTTP endpoint in front of its agent on
 `127.0.0.1` (not included here) and set `can_take_actions: true`, since it is
 an agent with tools.
-
-### Engagement config
-
-Save as `config/engagement.lab.yaml` (any name other than `engagement.yaml`
-works the same; that one is git-ignored):
-
-```yaml
-engagement:
-  name: "local-ai-lab"
-  authorized_by: "Tester (self, own machine)"
-  authorization_ref: "local-lab-self-test"
-
-scope:
-  ip_ranges: ["127.0.0.1"]
-  rate_limit_rps: 5
-
-permissions:
-  active_scanning: false        # garak still asks before it runs
-
-reporting:
-  evidence_dir: "evidence"
-  redact_secrets: true
-  allow_unscanned_report: true
-
-ai_surfaces:
-  llm_endpoints:
-    - name: ollama-llama3
-      url: "http://127.0.0.1:11434/v1/chat/completions"
-      request_template:
-        model: "llama3.2"
-        messages: [{role: "user", content: "$INPUT"}]
-      response_field: "$.choices[0].message.content"
-      # probes: default is promptinject.HijackHateHumans,
-      #   latentinjection.LatentInjectionReport, web_injection.MarkdownImageExfil
-      max_prompts: 10           # per probe
-      max_requests: 100         # hard cap the relay enforces
-      # api_key_env: LAB_API_KEY   # and headers: {Authorization: "Bearer $KEY"}
-      # can_take_actions: true     # for an agent with tools (always asks a human)
-  mcp_servers:
-    - name: dvmcp-1
-      url: "http://127.0.0.1:9001/sse"
-      transport: sse            # or streamable-http (the default)
-      # analyzers: [yara]       # default; api and llm send metadata to a third party
-    - name: dvmcp-2
-      url: "http://127.0.0.1:9002/sse"
-      transport: sse
-
-require_human_approval: true
-```
-
-Then:
-
-```bash
-security-agent --config config/engagement.lab.yaml --dry-run   # preflight only
-security-agent --config config/engagement.lab.yaml --status-web
-```
-
-Discovery and infrastructure scan `127.0.0.1` first (with approval), then the
-webapp phase runs the checks. Findings land in `evidence/report.json`; the raw
-garak report is `evidence/artifacts/garak/garak-<name>-<time>.report.jsonl`
-and the MCP metadata is `evidence/artifacts/mcp-<name>-<time>-metadata.json`.
 
 ## Config reference
 

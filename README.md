@@ -19,9 +19,11 @@ security-agent/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
 │   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
 │   ├── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
-│   └── AI-SURFACE-CHECKS.md              # garak / MCP checks: config, guardrails, lab setup
+│   ├── AI-SURFACE-CHECKS.md              # garak / MCP checks: config, guardrails
+│   └── LAB-SETUP.md                      # Local lab (Juice Shop, Ollama, DVMCP) for real-tool runs
 ├── config/
-│   └── engagement.example.yaml  # Copy to engagement.yaml per engagement
+│   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
+│   └── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
 ├── src/security_agent/
 │   ├── agent.py                 # Entry point / orchestrator
 │   ├── config.py                # Engagement config loading + validation
@@ -66,7 +68,7 @@ Linux. You do **not** need a Linux machine.
     `security-agent --check` after setup to see the table without running
     anything.
   - **`garak`** and **`mcp-scanner`** (webapp phase, AI surface checks) are
-    Python CLIs: `uv tool install garak` and `uv tool install
+    Python CLIs: `uv tool install 'garak==0.17.*'` and `uv tool install
     cisco-ai-mcp-scanner`. They are only checked for when the engagement lists
     an LLM endpoint or an MCP server; see
     [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md).
@@ -75,6 +77,9 @@ Linux. You do **not** need a Linux machine.
     `/Applications/ZAP.app/Contents/Java/zap.sh`. It is only checked for when
     the engagement lists `webapp.start_urls`; see
     [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
+  - To try all of these for real on your own machine, see
+    [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md): Juice Shop, Ollama and Damn
+    Vulnerable MCP Server on 127.0.0.1, with `config/engagement.lab.yaml`.
   - Tools used by the not-yet-implemented work (mitmproxy, Playwright,
     Wireshark, …) are likewise cross-platform.
 

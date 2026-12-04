@@ -124,9 +124,9 @@ or use `--strict` to make it blocking.
 ## Trying it on a lab target
 
 Run it against a deliberately vulnerable app you control, for example OWASP
-Juice Shop (`docker run -p 3000:3000 bkimminich/juice-shop`) with
-`scope: {ip_ranges: ["127.0.0.1"]}` and
-`webapp: {start_urls: ["http://127.0.0.1:3000/"]}`. Juice Shop is a
+Juice Shop (`docker run --rm -p 127.0.0.1:3000:3000 bkimminich/juice-shop`)
+with `config/engagement.lab.yaml`; [`LAB-SETUP.md`](LAB-SETUP.md) has the
+full setup. Juice Shop is a
 single-page app, so the crawl finds few links; that is expected (see the
 JavaScript limit above). The ZAP side has only been tested against a fake ZAP
 API in the test suite, so on the first real run check that:

@@ -42,13 +42,20 @@ OWASP_LLM_TOP10: dict[str, str] = {
     "OWASP-LLM10": "Unbounded Consumption",
 }
 
+#: Titles copied verbatim from the official list, checked 2026-12-04 against
+#: https://genai.owasp.org/top-10-for-agentic-applications-2026/ and the PDF
+#: "OWASP Top 10 for Agentic Applications", Version 2026, December 2025
+#: (OWASP GenAI Security Project, CC BY-SA 4.0). tests/test_taxonomy.py pins them.
+OWASP_AGENTIC_SOURCE = "https://genai.owasp.org/top-10-for-agentic-applications-2026/"
+OWASP_AGENTIC_VERSION = "2026 (December 2025)"
+
 OWASP_AGENTIC_TOP10: dict[str, str] = {
     "ASI01": "Agent Goal Hijack",
     "ASI02": "Tool Misuse and Exploitation",
     "ASI03": "Identity and Privilege Abuse",
     "ASI04": "Agentic Supply Chain Vulnerabilities",
-    "ASI05": "Unexpected Code Execution",
-    "ASI06": "Memory and Context Poisoning",
+    "ASI05": "Unexpected Code Execution (RCE)",
+    "ASI06": "Memory & Context Poisoning",
     "ASI07": "Insecure Inter-Agent Communication",
     "ASI08": "Cascading Failures",
     "ASI09": "Human-Agent Trust Exploitation",

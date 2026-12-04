@@ -34,5 +34,7 @@ limitations under the License.
 
 `src/security_agent/taxonomy.py` lists the IDs and titles of the
 [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/) and the
-[OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/)
+[OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/)
 (OWASP GenAI Security Project, CC BY-SA 4.0). Only the IDs and titles are used, for labeling.
+The Agentic titles are copied verbatim from that page and the official PDF
+("Version 2026", released December 2025), checked on 2026-12-04.

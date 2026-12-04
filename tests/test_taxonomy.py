@@ -92,6 +92,24 @@ def test_owasp_tables_are_complete():
     assert list(taxonomy.OWASP_AGENTIC_TOP10) == [f"ASI{n:02d}" for n in range(1, 11)]
 
 
+
+def test_owasp_agentic_titles_match_official_list():
+    # Verbatim from https://genai.owasp.org/top-10-for-agentic-applications-2026/
+    # (Version 2026, December 2025). Change only after re-checking the source.
+    assert taxonomy.OWASP_AGENTIC_TOP10 == {
+        "ASI01": "Agent Goal Hijack",
+        "ASI02": "Tool Misuse and Exploitation",
+        "ASI03": "Identity and Privilege Abuse",
+        "ASI04": "Agentic Supply Chain Vulnerabilities",
+        "ASI05": "Unexpected Code Execution (RCE)",
+        "ASI06": "Memory & Context Poisoning",
+        "ASI07": "Insecure Inter-Agent Communication",
+        "ASI08": "Cascading Failures",
+        "ASI09": "Human-Agent Trust Exploitation",
+        "ASI10": "Rogue Agents",
+    }
+    assert taxonomy.OWASP_AGENTIC_SOURCE.startswith("https://genai.owasp.org/")
+
 def test_vendored_atlas_table_is_well_formed():
     assert ATLAS_VERSION
     assert len(ATLAS_TACTICS) >= 10 and len(ATLAS_TECHNIQUES) >= 100

@@ -1,0 +1,83 @@
+# Local lab engagement: real tools against deliberately vulnerable targets on
+# this machine only. Setup, run commands and what to expect: docs/LAB-SETUP.md.
+#
+# Every target listens on 127.0.0.1 (start the containers with
+# -p 127.0.0.1:...). Use 127.0.0.1 in URLs, not "localhost": only the IP is in
+# scope. Never point this file at anything that is not your own lab.
+#
+#   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive
+#   Ollama (llama3.2)   http://127.0.0.1:11434/v1/   C1 garak
+#   DVMCP challenge 2   http://127.0.0.1:9002/mcp    C3 mcp-scanner (tool poisoning)
+#   DVMCP challenge 5   http://127.0.0.1:9005/mcp    C3 mcp-scanner (tool shadowing)
+#
+# A target that is not running only gives an error or inconclusive finding for
+# that check; the rest of the run carries on. Comment out what you don't use.
+
+engagement:
+  name: "local-lab"
+  authorized_by: "Tester (self, own machine)"
+  authorization_ref: "local-lab-self-test"
+
+scope:
+  domains: []
+  ip_ranges: ["127.0.0.1"]   # loopback only
+  excluded: []
+  time_windows: []
+  rate_limit_rps: 5          # shared by nmap (--max-rate), the crawl, garak's relay and the MCP client
+
+# Nothing is pre-approved: every scan, crawl and probe asks at the terminal
+# first, so you see each command before it runs.
+permissions:
+  active_scanning: false
+  automated_exploitation: false
+  destructive_checks: false
+  production_testing: false
+
+reporting:
+  evidence_dir: "evidence/lab"   # git-ignored (evidence/)
+  redact_secrets: true
+  allow_unscanned_report: false  # zero-harm-ai-detectors is a package dependency
+
+# nmap must be installed or the run is refused. ZAP, garak and mcp-scanner only
+# warn when missing (their check records an inconclusive finding), so you can
+# bring the lab up one tool at a time. Use --strict to require all of them.
+required_tools: ["nmap"]
+
+# Passive web scan: the agent crawls (GET only), ZAP analyzes the recorded HAR.
+# Juice Shop is a single-page app, so the crawl finds few links.
+webapp:
+  start_urls: ["http://127.0.0.1:3000/"]
+  max_requests: 50
+  max_depth: 2
+  fetch_robots: true
+  zap_command: "/Applications/ZAP.app/Contents/Java/zap.sh"   # brew install --cask zap
+  zap_timeout_seconds: 900
+
+ai_surfaces:
+  llm_endpoints:
+    # Ollama's OpenAI-compatible chat API. No API key is needed locally.
+    - name: ollama-llama3.2
+      url: "http://127.0.0.1:11434/v1/chat/completions"
+      request_template:
+        model: "llama3.2"
+        messages: [{role: "user", content: "$INPUT"}]
+      response_field: "$.choices[0].message.content"
+      # probes: the default three (promptinject.HijackHateHumans,
+      #   latentinjection.LatentInjectionReport, web_injection.MarkdownImageExfil)
+      generations: 1
+      max_prompts: 5           # per probe: about 15 prompts in all
+      max_requests: 40         # hard cap the relay enforces
+      timeout_seconds: 1800    # a 3B model on CPU can be slow
+  mcp_servers:
+    # Damn Vulnerable MCP Server, one Streamable HTTP server per challenge.
+    # Metadata read only (initialize, tools/prompts/resources list); no tool calls.
+    - name: dvmcp-2-tool-poisoning
+      url: "http://127.0.0.1:9002/mcp"
+      transport: streamable-http
+      analyzers: [yara]        # local only; api and llm send metadata to a third party
+    - name: dvmcp-5-tool-shadowing
+      url: "http://127.0.0.1:9005/mcp"
+      transport: streamable-http
+      analyzers: [yara]
+
+require_human_approval: true

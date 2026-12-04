@@ -715,14 +715,11 @@ def test_parse_scanner_output_tolerates_leading_text():
     assert len(ai_mcp.parse_scanner_output(out)) == 2
 
 
-def test_lab_config_in_docs_loads_and_validates(tmp_path):
-    doc = (Path(__file__).parents[1] / "docs" / "AI-SURFACE-CHECKS.md").read_text()
-    block = doc.split("```yaml\n", 1)[1].split("```", 1)[0]
-    path = tmp_path / "engagement.lab.yaml"
-    path.write_text(block)
-    cfg = EngagementConfig.load(path)
+def test_lab_config_loads_and_passes_preflight(tmp_path):
+    # The engagement docs/LAB-SETUP.md and AI-SURFACE-CHECKS.md point to.
+    cfg = EngagementConfig.load(Path(__file__).parents[1] / "config" / "engagement.lab.yaml")
     assert cfg.validate() == []
-    assert [s.transport for s in cfg.ai_surfaces.mcp_servers] == ["sse", "sse"]
+    assert [s.transport for s in cfg.ai_surfaces.mcp_servers] == ["streamable-http", "streamable-http"]
     assert cfg.ai_surfaces.llm_endpoints[0].request_template["messages"][0]["content"] == "$INPUT"
     cfg.reporting["evidence_dir"] = str(tmp_path / "evidence")
     problems, _ = Agent(cfg, resolver=fake_resolver()).preflight()

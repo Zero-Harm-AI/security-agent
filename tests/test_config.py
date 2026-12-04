@@ -67,6 +67,34 @@ def test_example_config_loads(tmp_path):
     assert cfg.permissions.active_scanning is False
 
 
+def test_lab_config_is_valid_and_loopback_only():
+    """config/engagement.lab.yaml (docs/LAB-SETUP.md) must stay runnable and loopback-only."""
+    import ipaddress
+    from pathlib import Path
+
+    from security_agent.components.webapp import surface_scope_problems
+    from security_agent.config import endpoint_host
+    from security_agent.scope import ScopeGuard
+
+    lab = Path(__file__).resolve().parents[1] / "config" / "engagement.lab.yaml"
+    cfg = EngagementConfig.load(lab)
+    assert cfg.validate() == []
+    assert cfg.scope.domains == []
+    assert all(ipaddress.ip_network(r).is_loopback for r in cfg.scope.ip_ranges)
+
+    def no_dns(host):
+        raise AssertionError(f"the lab config must not need DNS ({host})")
+
+    assert surface_scope_problems(cfg, ScopeGuard(cfg.scope, resolver=no_dns)) == []
+    urls = [*cfg.webapp.start_urls, *(e.url for e in cfg.ai_surfaces.llm_endpoints),
+            *(s.url for s in cfg.ai_surfaces.mcp_servers)]
+    assert urls and all(ipaddress.ip_address(endpoint_host(u)).is_loopback for u in urls)
+    # Nothing pre-approved: every scan, crawl and probe asks first.
+    assert cfg.require_human_approval is True
+    assert not any(vars(cfg.permissions).values())
+    assert all(s.analyzers == ["yara"] for s in cfg.ai_surfaces.mcp_servers)
+
+
 def test_load_valid_yaml(tmp_path):
     cfg = _load(tmp_path, """
         engagement: {name: x, authorized_by: Owner, authorization_ref: T-1}
