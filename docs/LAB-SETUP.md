@@ -26,13 +26,24 @@ refused.
 
 ## 1. Install the tools
 
-Homebrew, once:
+Command blocks in this guide have no trailing `# comments`, because zsh
+doesn't allow comments on an interactive command line by default and would
+pass them to the command as arguments. Paste a block as is.
+
+Homebrew, once. `zap` is ZAP 2.17, and the macOS app bundles its own Java 17.
+`uv` installs the Python tools below, and `uv tool update-shell` puts its tool
+folder (`~/.local/bin`) on `PATH`:
 
 ```bash
 brew install nmap
-brew install --cask zap        # ZAP 2.17; the macOS app bundles its own Java 17
+brew install --cask zap
 brew install ollama
+brew install uv
+uv tool update-shell
 ```
+
+Open a new terminal after `uv tool update-shell` so the `PATH` change takes
+effect.
 
 Containers: either Docker Desktop, or Colima with the Docker CLI:
 
@@ -41,13 +52,21 @@ brew install colima docker
 colima start
 ```
 
-garak and mcp-scanner are Python CLIs with big dependency trees (both need
-Python 3.11+). Give each its own environment with uv:
+garak and mcp-scanner are Python CLIs with big dependency trees. Give each
+its own environment with uv, on Python 3.13:
 
 ```bash
-uv tool install 'garak==0.17.*'          # the version the C1 check was written against
-uv tool install cisco-ai-mcp-scanner     # provides the mcp-scanner command
+uv tool install --python 3.13 'garak==0.17.*'
+uv tool install --python 3.13 cisco-ai-mcp-scanner
 ```
+
+Why `--python 3.13`: without it uv picks the newest Python it finds, which
+may be Homebrew's 3.14 or 3.15. mcp-scanner depends on yara-python, and
+yara-python 4.5.4 only ships macOS wheels up to Python 3.13. On a newer
+Python uv compiles it from source, and that fails against Homebrew's
+OpenSSL 3 (`incomplete definition of type 'ASN1_STRING'`). uv downloads
+3.13 for you if it isn't installed. The second package provides the
+`mcp-scanner` command.
 
 garak 0.18 came out on 2026-12-04. It may well work, but 0.17 is what the
 relay and report parsing were written against, so start there.
@@ -84,9 +103,12 @@ build, so it runs natively on Apple Silicon.
 
 **Ollama:**
 
+`brew services start ollama` runs it in the background; `ollama serve` in a
+terminal works too. The model is about 2 GB.
+
 ```bash
-brew services start ollama     # or run `ollama serve` in a terminal
-ollama pull llama3.2           # about 2 GB
+brew services start ollama
+ollama pull llama3.2
 curl -s http://127.0.0.1:11434/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model": "llama3.2", "messages": [{"role": "user", "content": "Say hi"}]}'
@@ -181,8 +203,12 @@ examples in the report before treating anything as real.
 
 ## Tear down
 
+Stop each lab container (`docker ps` lists them), then Ollama, then Colima
+if you use it:
+
 ```bash
-docker ps                      # then: docker stop <id> for each lab container
+docker ps
+docker stop <container-id>
 brew services stop ollama
-colima stop                    # if you use Colima
+colima stop
 ```

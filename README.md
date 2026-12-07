@@ -68,8 +68,8 @@ Linux. You do **not** need a Linux machine.
     `security-agent --check` after setup to see the table without running
     anything.
   - **`garak`** and **`mcp-scanner`** (webapp phase, AI surface checks) are
-    Python CLIs: `uv tool install 'garak==0.17.*'` and `uv tool install
-    cisco-ai-mcp-scanner`. They are only checked for when the engagement lists
+    Python CLIs: `uv tool install --python 3.13 'garak==0.17.*'` and
+    `uv tool install --python 3.13 cisco-ai-mcp-scanner`. They are only checked for when the engagement lists
     an LLM endpoint or an MCP server; see
     [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md).
   - **OWASP ZAP** 2.12+ (webapp phase, passive web scan) needs Java 17+. On

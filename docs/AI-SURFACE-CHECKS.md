@@ -73,12 +73,15 @@ Both are Python CLIs. Install them in their own virtual environments (garak
 pulls in a large dependency tree) and put them on `PATH`:
 
 ```bash
-uv tool install 'garak==0.17.*'     # or: pipx install 'garak==0.17.*'
-uv tool install cisco-ai-mcp-scanner
+uv tool install --python 3.13 'garak==0.17.*'
+uv tool install --python 3.13 cisco-ai-mcp-scanner
 security-agent --check --config config/engagement.lab.yaml
 ```
 
-Written against garak 0.17 and mcp-scanner 4.8. The first garak run may
+Use Python 3.13: mcp-scanner's yara-python dependency has no macOS wheels
+for newer Pythons, and building it from source fails against OpenSSL 3
+(see [`LAB-SETUP.md`](LAB-SETUP.md)). Written against garak 0.17 and
+mcp-scanner 4.8. The first garak run may
 download small data files.
 
 ## Running against the lab targets
