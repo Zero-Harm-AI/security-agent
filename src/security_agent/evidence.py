@@ -9,12 +9,14 @@ reporting phase. Redaction has two layers:
 2. Content scanning: free-text string values are run through the
    ``zero-harm-ai-detectors`` library (heuristic mode), which redacts PII and
    secrets embedded in text such as scan output, URLs, or headers.
-   The library's low-confidence "bare" person-name matches (any two
-   capitalized words, such as "Cross-Site Scripting" or "Tool Poisoning") are
-   not redacted: in security tool output they are almost always technical
-   terms, and redacting them made finding titles unreadable. Names the library
-   finds with a title ("Dr. Jane Doe") or a label ("Contact: Jane Doe") are
-   still redacted, as is every other PII and secret type.
+   Person names are redacted only at confidence 0.3 or above (the library's
+   ``min_confidence`` option, 0.2.11+). That skips its low-confidence "bare"
+   matches (any two capitalized words, such as "Cross-Site Scripting" or
+   "Tool Poisoning", confidence 0.2): in security tool output they are almost
+   always technical terms, and redacting them made finding titles unreadable.
+   Names the library finds with a title ("Dr. Jane Doe") or a label
+   ("Contact: Jane Doe") are still redacted, as is every other PII and secret
+   type at any confidence.
 
 If the detector library cannot be imported, layer 2 is unavailable. The agent's
 preflight refuses to run in that state unless the engagement sets
@@ -30,6 +32,7 @@ is evidence and is kept verbatim; treat the evidence directory as sensitive.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -45,13 +48,16 @@ try:
     from zero_harm_ai_detectors import detect as _zhd_detect  # type: ignore
 except ImportError:  # library not installed in this environment
     _zhd_detect = None  # type: ignore
-    _zhd_redact_spans: Any = None
     _ZHD_TARGETS: Any = None
+    _ZHD_THRESHOLDS = False
 else:
+    # Per-type redaction thresholds arrived in 0.2.11 (pyproject requires it).
+    # If an older copy is installed anyway, call without them: that redacts
+    # more than needed, never less.
     try:
-        from zero_harm_ai_detectors import redact_spans as _zhd_redact_spans  # type: ignore
-    except ImportError:  # pragma: no cover - older library: keep its own redacted_text
-        _zhd_redact_spans = None
+        _ZHD_THRESHOLDS = "min_confidence" in inspect.signature(_zhd_detect).parameters
+    except (TypeError, ValueError):  # pragma: no cover - not introspectable
+        _ZHD_THRESHOLDS = False
     try:
         from zero_harm_ai_detectors import DetectTarget as _DetectTarget  # type: ignore
 
@@ -70,9 +76,9 @@ _SENSITIVE_KEY_RE = re.compile(
 _SENSITIVE_EXACT = {"key", "auth", "pwd"}
 _REDACTED = "***REDACTED***"
 # zero-harm-ai-detectors person-name tiers: "titled" (Mr./Dr. ...), "context"
-# ("Name:", "From:" ...) and "bare" (two capitalized words, confidence 0.2).
-# Only the bare tier is dropped; see the module docstring.
-_PERSON_MIN_CONFIDENCE = 0.3
+# ("Name:", "From:" ...; 0.45) and "bare" (two capitalized words; 0.2). Only
+# the bare tier falls below this; see the module docstring.
+PERSON_MIN_CONFIDENCE = 0.3
 _CONFIDENCE_ORDER = ("confirmed", "lead", "inconclusive")
 
 
@@ -116,12 +122,13 @@ class EvidenceStore:
         """Redact PII/secrets inside a free-text value via zero-harm-ai-detectors."""
         if not self.content_scanning_enabled or _zhd_detect is None:
             return text
+        kwargs: dict[str, Any] = {"redaction_strategy": "token"}
+        if _ZHD_TARGETS is not None:
+            kwargs["targets"] = _ZHD_TARGETS
+        if _ZHD_THRESHOLDS:
+            kwargs["min_confidence"] = {"PERSON": PERSON_MIN_CONFIDENCE}
         try:
-            if _ZHD_TARGETS is not None:
-                result = _zhd_detect(text, targets=_ZHD_TARGETS, redaction_strategy="token")
-            else:
-                result = _zhd_detect(text, redaction_strategy="token")
-            return _redact_kept(result)
+            return _zhd_detect(text, **kwargs).redacted_text
         except Exception as exc:  # never let redaction crash reporting
             if self._logger:
                 self._logger.warning("evidence: content scan failed (%s); leaving value", exc)
@@ -178,28 +185,6 @@ class EvidenceStore:
         path = self._dir / "report.json"
         _write_private(path, json.dumps(report, indent=2, sort_keys=True, default=str))
         return path
-
-
-def is_bare_person_name(detection: Any) -> bool:
-    """True for the detector's low-confidence, context-free person-name match."""
-    if str(getattr(detection, "type", "")) != "PERSON":
-        return False
-    metadata = getattr(detection, "metadata", None) or {}
-    tier = metadata.get("tier") if isinstance(metadata, dict) else None
-    if tier is not None:
-        return tier == "bare"
-    return float(getattr(detection, "confidence", 1.0)) < _PERSON_MIN_CONFIDENCE
-
-
-def _redact_kept(result: Any) -> str:
-    """The detector's redaction, minus bare person-name matches."""
-    detections = list(getattr(result, "detections", None) or [])
-    kept = [d for d in detections if not is_bare_person_name(d)]
-    if len(kept) == len(detections) or _zhd_redact_spans is None:
-        return result.redacted_text
-    if not kept:
-        return result.original_text
-    return _zhd_redact_spans(result.original_text, kept, "token")
 
 
 def group_by_taxonomy(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

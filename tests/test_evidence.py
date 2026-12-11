@@ -87,16 +87,30 @@ def test_content_scanning_still_redacts_labelled_names_and_secrets(tmp_path):
     assert scanned.count("[REDACTED_PERSON]") == 2
 
 
-def test_bare_person_name_filter_uses_tier_then_confidence():
-    from types import SimpleNamespace as N
+def test_scan_text_asks_the_library_for_a_person_threshold(tmp_path, monkeypatch):
+    import security_agent.evidence as evidence_mod
 
-    from security_agent.evidence import is_bare_person_name
+    calls = []
 
-    assert is_bare_person_name(N(type="PERSON", confidence=0.2, metadata={"tier": "bare"}))
-    assert not is_bare_person_name(N(type="PERSON", confidence=0.45, metadata={"tier": "context"}))
-    assert not is_bare_person_name(N(type="PERSON", confidence=0.2, metadata={"tier": "titled"}))
-    assert is_bare_person_name(N(type="PERSON", confidence=0.2, metadata={}))
-    assert not is_bare_person_name(N(type="EMAIL", confidence=0.1, metadata={"tier": "bare"}))
+    class Result:
+        redacted_text = "scanned"
+
+    def detect(text, **kwargs):
+        calls.append(kwargs)
+        return Result()
+
+    monkeypatch.setattr(evidence_mod, "_zhd_detect", detect)
+    monkeypatch.setattr(evidence_mod, "_DETECTORS_AVAILABLE", True)
+    monkeypatch.setattr(evidence_mod, "_ZHD_THRESHOLDS", True)
+    store = EvidenceStore(str(tmp_path / "ev"), redact_secrets=True)
+    assert store.scan_text("x") == "scanned"
+    assert calls[-1]["min_confidence"] == {"PERSON": 0.3}
+    assert "min_redact_confidence" not in calls[-1]  # every other type: any confidence
+
+    # A library without thresholds is called without them (redacts more, never less).
+    monkeypatch.setattr(evidence_mod, "_ZHD_THRESHOLDS", False)
+    store.scan_text("x")
+    assert "min_confidence" not in calls[-1]
 
 
 def test_report_counts_by_confidence(tmp_path):
