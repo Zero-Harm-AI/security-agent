@@ -132,6 +132,97 @@ challenge 5 (tool shadowing), whose tool descriptions are the point of the
 exercise. The repository has no license file, so keep it local and don't
 redistribute it. Clone it outside this repo.
 
+### Optional: Juice Shop's chatbot challenges
+
+This is for hands-on practice only. security-agent doesn't test the Juice
+Shop chatbot: its C1 check (garak) talks to OpenAI-style endpoints listed in
+`ai_surfaces`, and the crawler sends GET requests only, so it never chats.
+
+Juice Shop has a support chatbot backed by an LLM, used by the "Chatbot
+Prompt Injection", "Greedy Chatbot Manipulation", "AI Debugging" and
+"System Prompt Extraction" challenges. It talks to any OpenAI-compatible API,
+by default Ollama at `http://localhost:11434/v1` with the model
+`gemma4:e4b`, which the Juice Shop authors recommend as the smallest model
+that works reliably enough
+([setup docs](https://howto-llm.owasp-juice.shop)).
+
+Inside the container, `localhost` is the container itself, not your Mac, so
+point it at `host.docker.internal` instead. Docker Desktop and recent Colima
+versions both map that name to the Mac, and they forward to the Mac's
+loopback, so Ollama can stay on 127.0.0.1. Juice Shop reads its settings
+with node-config, so the `NODE_CONFIG` variable overrides the URL.
+
+Pull the model, check that a container can reach Ollama, then start Juice
+Shop (instead of the plain `docker run` above):
+
+```bash
+ollama pull gemma4:e4b
+docker run --rm curlimages/curl -s http://host.docker.internal:11434/v1/models
+docker run --rm -p 127.0.0.1:3000:3000 -e NODE_CONFIG='{"application":{"chatBot":{"llmApiUrl":"http://host.docker.internal:11434/v1"}}}' bkimminich/juice-shop
+```
+
+The `curl` should list your Ollama models, `gemma4:e4b` among them. When it
+starts, Juice Shop checks the LLM and logs whether the model is available. If
+it can't reach it, it logs a pointer to the setup docs, and the chatbot
+challenges stay unsolvable.
+
+- If `host.docker.internal` doesn't resolve under Colima, use
+  `host.lima.internal` in both commands.
+- To reuse `llama3.2` instead of pulling `gemma4:e4b`, add
+  `"model":"llama3.2"` next to `llmApiUrl`. Smaller models handle the
+  chatbot's tool calls less reliably, so some challenges may not behave as
+  intended.
+- Ollama needs no API key. For a hosted OpenAI-compatible API, also set
+  `-e LLM_API_KEY=...`, and remember that chats then leave your machine.
+
+### Quick health checks
+
+Run these before a scan, or whenever something seems off.
+
+**Colima** (skip if you use Docker Desktop). It only needs `colima start`
+again after a reboot or `colima stop`. `colima status` says whether it is
+running. To start it at every login instead, use `brew services start colima`.
+
+```bash
+colima status
+docker ps
+```
+
+`docker ps` lists the lab containers. Each one's ports should read
+`127.0.0.1:...->...`, never `0.0.0.0:...`.
+
+**Juice Shop.** The first `docker run` pulls the image from Docker Hub, which
+takes a minute. When it's up, open <http://127.0.0.1:3000/> or check from
+the terminal (expect `200`):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/
+```
+
+At startup Juice Shop logs warnings about a missing `ALCHEMY_API_KEY` (its
+Web3 challenges) and, unless you set up the chatbot above, an unreachable
+LLM on port 11434. Both only disable those challenges and don't affect the
+scans.
+
+**Ollama.** The first command should reply `Ollama is running`. If it
+doesn't, start Ollama with `brew services start ollama`, `ollama serve` in
+a terminal, or the Ollama app. `ollama list` shows the downloaded models;
+pull any that is missing (`llama3.2` for garak, `gemma4:e4b` for the
+chatbot) with `ollama pull <model>`.
+
+```bash
+curl http://127.0.0.1:11434/
+ollama list
+```
+
+- `Error: could not connect to ollama server, run 'ollama serve' to start
+  it` (from `ollama list`), or `Connection refused` from the `curl`: Ollama
+  is installed but its server isn't running. Run `brew services start
+  ollama`, which also starts it at every login, or `ollama serve` in a
+  separate terminal tab and leave it open.
+- `command not found: ollama`: Ollama isn't installed. Run
+  `brew install ollama`, then start it as above.
+
 ## 3. Run
 
 Preflight only (validates the config and scope, sends nothing):

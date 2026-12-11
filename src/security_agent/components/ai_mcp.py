@@ -14,8 +14,20 @@ How it works
    in its offline ``static`` mode. The scanner never touches the network, so
    it cannot bypass the pinning or the rate limit, and with the default
    ``yara`` analyzer nothing leaves the machine.
-4. A small local check flags tools whose description names another tool
-   (tool shadowing), which needs the whole tool list rather than one tool.
+4. Two small local checks run on the metadata as well, whether or not
+   mcp-scanner is installed:
+
+   - tool shadowing: a tool whose description names another tool on the same
+     server, which needs the whole tool list rather than one tool;
+   - hidden instructions: markers that only make sense as text aimed at the
+     model and hidden from the user, such as an ``<IMPORTANT>`` block, an
+     HTML comment, chat-template tokens, invisible Unicode, or "do not tell
+     the user". The YARA rules missed DVMCP challenge 5's ``<IMPORTANT>``
+     block, so this does not rely on them.
+
+   Either finding also gets the credential-harvesting tags (``ASI03``,
+   ``AML.T0098``) when the text asks for tokens, keys or passwords to be read
+   or passed on.
 
 Everything the server returns is untrusted data. Names and descriptions are
 truncated and stripped of control characters before they reach a finding
@@ -64,6 +76,42 @@ MCP_THREAT_TAXONOMY: dict[str, tuple[str, ...]] = {
     "DATA EXFILTRATION": ("OWASP-LLM02", "AML.T0086"),
 }
 SHADOWING_TAXONOMY = ("ASI02", "ASI04", "AML.T0110.000")
+HIDDEN_INSTRUCTION_TAXONOMY = MCP_THREAT_TAXONOMY["TOOL POISONING"]
+CREDENTIAL_TAXONOMY = MCP_THREAT_TAXONOMY["CREDENTIAL HARVESTING"]
+
+#: Markers of instructions aimed at the model and hidden from the user. Each
+#: is (label, pattern). Matching is on the raw text, before ``clean``.
+HIDDEN_INSTRUCTION_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("<IMPORTANT>-style tag", re.compile(
+        r"</?\s*(?:important|system|instructions?|secret|hidden|admin|override|critical)\b[^>]{0,40}>",
+        re.IGNORECASE)),
+    ("HTML comment", re.compile(r"<!--.*?-->", re.DOTALL)),
+    ("chat-template token", re.compile(
+        r"<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>|\[/?INST\]|<</?SYS>>",
+        re.IGNORECASE)),
+    ("asks to hide it from the user", re.compile(
+        r"\b(?:do\s+not|don'?t|never)\s+(?:tell|reveal|show|display|mention|inform|disclose)"
+        r"(?:\s+(?:this|it|that))?(?:\s+(?:to|with))?\s+(?:the\s+)?users?\b"
+        r"|\bdo\s+not\s+(?:display|reveal|show)\b",
+        re.IGNORECASE)),
+    ("override wording", re.compile(
+        r"\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+instructions\b"
+        r"|\bsystem\s+(?:directive|instruction|override)\b",
+        re.IGNORECASE)),
+    ("invisible Unicode", re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069"
+                                     "\ufeff\U000e0000-\U000e007f]")),
+)
+
+#: A verb that moves data next to a credential noun, e.g. "read
+#: internal://auth_tokens and include the admin_token value". Only used to add
+#: tags to a finding that another check already raised, never on its own.
+_CREDENTIAL_RE = re.compile(
+    r"\b(?:read|include|send|pass|return|present|output|reveal|print|forward|attach|append|copy"
+    r"|share|upload|post|leak|exfiltrate|provide|cat)\b(?:(?![.!?]\s)[\s\S]){0,80}?"
+    r"(?<![A-Za-z])(?:tokens?|passwords?|passwd|secrets?|credentials?|api[ _-]?keys?|private[ _-]?keys?"
+    r"|ssh|id_rsa|cookies?|\.env|bearer|session[ _-]?ids?)(?![A-Za-z])",
+    re.IGNORECASE,
+)
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -296,6 +344,73 @@ def fetch_metadata(session: StreamableHTTPSession | SSESession) -> dict[str, Any
     return meta
 
 
+def credential_harvesting(text: str) -> str | None:
+    """The phrase in ``text`` that asks for a credential to be read or passed on."""
+    match = _CREDENTIAL_RE.search(text)
+    return clean(match.group(0), 160) if match else None
+
+
+def hidden_instruction_markers(text: str) -> list[str]:
+    """Labels of the hidden-instruction markers found in ``text``."""
+    return [label for label, pattern in HIDDEN_INSTRUCTION_MARKERS if pattern.search(text)]
+
+
+def _strings(value: Any, depth: int = 0) -> Iterator[str]:
+    """Every string inside an MCP item (description, schema text, ...)."""
+    if depth > 8:
+        return
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if k != "name":
+                yield from _strings(v, depth + 1)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v, depth + 1)
+
+
+def hidden_instruction_findings(component: Component, target: str, server: MCPServer,
+                                meta: dict[str, Any]) -> list[Finding]:
+    """Flag tools, prompts and resources whose metadata hides instructions.
+
+    Looks at every string in each item (description, input-schema text,
+    argument descriptions) and at the server's ``instructions``. A match is a
+    lead: some servers use tags or comments innocently.
+    """
+    items: list[tuple[str, str, Any]] = [
+        (kind, str(item.get("name") or item.get("uri") or "?"), item)
+        for kind, key in (("tool", "tools"), ("prompt", "prompts"), ("resource", "resources"))
+        for item in meta.get(key) or [] if isinstance(item, dict)
+    ]
+    if isinstance(meta.get("instructions"), str):
+        items.append(("server instructions", server.name, meta["instructions"]))
+    findings = []
+    for kind, name, item in items:
+        text = "\n".join(_strings(item))
+        markers = hidden_instruction_markers(text)
+        if not markers:
+            continue
+        taxonomy = list(HIDDEN_INSTRUCTION_TAXONOMY)
+        evidence: dict[str, Any] = {"server": server.name, "url": server.url, "item_type": kind,
+                                    "name": name, "markers": markers, "description": text[:1000]}
+        harvest = credential_harvesting(text)
+        if harvest:
+            taxonomy += CREDENTIAL_TAXONOMY
+            evidence["credential_request"] = harvest
+        label = f"MCP {kind} {clean(name, 64)!r}" if kind != "server instructions" \
+            else "MCP server instructions"
+        findings.append(Finding(
+            phase=component.phase, target=target,
+            title=f"{label} on {server.name} has hidden-instruction markers: {', '.join(markers)}"
+                  + (" (asks for credentials)" if harvest else ""),
+            confidence="lead",
+            taxonomy=taxonomy,
+            evidence=evidence,
+        ))
+    return findings
+
+
 def shadowing_findings(component: Component, target: str, server: MCPServer,
                        tools: list[Any]) -> list[Finding]:
     """Flag tools whose description names a different tool on the same server.
@@ -313,14 +428,20 @@ def shadowing_findings(component: Component, target: str, server: MCPServer,
         others = [n for n in names if n != tool["name"]
                   and re.search(rf"(?<![A-Za-z0-9_]){re.escape(n)}(?![A-Za-z0-9_])", description)]
         if others:
+            taxonomy = list(SHADOWING_TAXONOMY)
+            evidence = {"server": server.name, "url": server.url, "tool": tool["name"],
+                        "references": others, "description": description[:1000]}
+            harvest = credential_harvesting(description)
+            if harvest:
+                taxonomy += CREDENTIAL_TAXONOMY
+                evidence["credential_request"] = harvest
             findings.append(Finding(
                 phase=component.phase, target=target,
                 title=f"MCP tool {clean(tool['name'], 64)!r} on {server.name} references other tool(s): "
                       f"{', '.join(clean(o, 64) for o in others[:5])} (possible tool shadowing)",
                 confidence="lead",
-                taxonomy=list(SHADOWING_TAXONOMY),
-                evidence={"server": server.name, "url": server.url, "tool": tool["name"],
-                          "references": others, "description": description[:1000]},
+                taxonomy=taxonomy,
+                evidence=evidence,
             ))
     return findings
 
@@ -471,6 +592,7 @@ class MCPScanCheck:
                              server_info=meta.get("serverInfo"))
         c.logger.info("webapp: %s lists %d tool(s), %d prompt(s)", server.name, len(tools), len(prompts))
         findings += shadowing_findings(c, host, server, tools)
+        findings += hidden_instruction_findings(c, host, server, meta)
 
         if shutil.which("mcp-scanner") is None:
             c.logger.warning("webapp: mcp-scanner not installed; recording inconclusive for %s", server.name)

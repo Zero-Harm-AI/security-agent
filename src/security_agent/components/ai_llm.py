@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -48,6 +49,8 @@ if TYPE_CHECKING:
 
 #: Status the relay answers with when it stops forwarding; garak skips it.
 BUDGET_STATUS = 418
+#: Terminal escape sequences (CSI colours/cursor moves, OSC links, 2-byte ESC codes).
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])")
 _MAX_REQUEST_BYTES = 1024 * 1024
 _HOP_BY_HOP = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
@@ -76,6 +79,17 @@ PROBE_TAXONOMY: dict[str, tuple[str, ...]] = {
 
 def probe_taxonomy(probe: str) -> list[str]:
     return list(PROBE_TAXONOMY.get(probe.split(".")[0], ()))
+
+
+def plain_log(text: str) -> str:
+    """garak's stderr without terminal colours or progress-bar redraws.
+
+    Progress bars redraw a line with a carriage return; only the last state of
+    each line is kept, so the stored tail holds log lines, not bar frames.
+    """
+    text = _ANSI_RE.sub("", text or "")
+    lines = (line.rstrip("\r").rsplit("\r", 1)[-1] for line in text.split("\n"))
+    return "\n".join(line for line in lines if line.strip())
 
 
 class Relay:
@@ -364,7 +378,8 @@ class GarakCheck:
 
         report_path = report_dir / f"{prefix}.report.jsonl"
         evals, hits = parse_report(report_path, report_dir / f"{prefix}.hitlog.jsonl")
-        evidence.update(returncode=proc.returncode, stderr=proc.stderr[-2000:], report=str(report_path))
+        evidence.update(returncode=proc.returncode, stderr=plain_log(proc.stderr)[-2000:],
+                        report=str(report_path))
         if relay.refused:
             c.logger.warning("webapp: %s: relay stopped %d request(s) (budget or time window)",
                              endpoint.name, relay.refused)

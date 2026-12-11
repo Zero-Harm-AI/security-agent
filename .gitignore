@@ -16,3 +16,6 @@ evidence/
 
 # macOS
 .DS_Store
+
+# Local lab checkouts (e.g. DVMCP clone) and lab run output
+lab/

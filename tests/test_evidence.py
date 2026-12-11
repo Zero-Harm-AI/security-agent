@@ -56,6 +56,49 @@ def test_content_scanning_redacts_embedded_pii(tmp_path):
     assert "john@example.com" not in scanned
 
 
+@pytest.mark.parametrize("phrase", [
+    "ZAP passive [Medium] Content Security Policy (CSP) Header Not Set: 10 URL(s)",
+    "including Cross-Site Scripting (XSS) and data injection attacks",
+    "Cross-Origin Resource Sharing (CORS) misconfiguration",
+    "Challenge 5 - Tool Shadowing",
+    "AITech: Prompt Injection (Tool Poisoning)",
+])
+def test_content_scanning_keeps_technical_title_case_phrases(tmp_path, phrase):
+    # The detector's bare "First Last" tier (confidence 0.2) matched these as
+    # person names in the first lab run and made finding titles unreadable.
+    pytest.importorskip("zero_harm_ai_detectors")
+    store = EvidenceStore(str(tmp_path / "ev"), redact_secrets=True)
+    store.record(Finding("webapp", "t", phrase, evidence={"description": phrase}))
+    record = store.to_dicts()[0]
+    assert record["title"] == phrase
+    assert record["evidence"]["description"] == phrase
+
+
+def test_content_scanning_still_redacts_labelled_names_and_secrets(tmp_path):
+    pytest.importorskip("zero_harm_ai_detectors")
+    store = EvidenceStore(str(tmp_path / "ev"), redact_secrets=True)
+    text = ("Cross-Site Scripting found. Contact: John Smith or Dr. Jane Doe at jane@example.com, "
+            "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789")
+    store.record(Finding("webapp", "t", "x", evidence={"note": text}))
+    scanned = store.to_dicts()[0]["evidence"]["note"]
+    assert scanned.startswith("Cross-Site Scripting found.")
+    for leaked in ("John Smith", "Jane Doe", "jane@example.com", "ghp_abcdefghij"):
+        assert leaked not in scanned
+    assert scanned.count("[REDACTED_PERSON]") == 2
+
+
+def test_bare_person_name_filter_uses_tier_then_confidence():
+    from types import SimpleNamespace as N
+
+    from security_agent.evidence import is_bare_person_name
+
+    assert is_bare_person_name(N(type="PERSON", confidence=0.2, metadata={"tier": "bare"}))
+    assert not is_bare_person_name(N(type="PERSON", confidence=0.45, metadata={"tier": "context"}))
+    assert not is_bare_person_name(N(type="PERSON", confidence=0.2, metadata={"tier": "titled"}))
+    assert is_bare_person_name(N(type="PERSON", confidence=0.2, metadata={}))
+    assert not is_bare_person_name(N(type="EMAIL", confidence=0.1, metadata={"tier": "bare"}))
+
+
 def test_report_counts_by_confidence(tmp_path):
     store = EvidenceStore(str(tmp_path / "ev"), redact_secrets=True)
     store.record(Finding("discovery", "t", "a", confidence="confirmed"))

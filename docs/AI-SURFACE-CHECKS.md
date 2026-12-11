@@ -6,7 +6,7 @@ explicitly under `ai_surfaces` in the engagement config:
 | Check | Tool | What it does | Impact |
 |---|---|---|---|
 | C1 | [garak](https://github.com/NVIDIA/garak) (Apache-2.0) | Sends prompt-injection and data-exfiltration probes to an LLM endpoint and scores the replies. | Active. Runs when `active_scanning` is permitted or a human approves. An endpoint with `can_take_actions: true` always needs a human. |
-| C3 | [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco, Apache-2.0) | Reads an MCP server's tool and prompt metadata and scans it for tool poisoning, prompt injection and exfiltration patterns. Also flags tools whose description names another tool (shadowing). | A metadata read (`initialize`, `tools/list`, `prompts/list`, `resources/list`). The client refuses every other method, so it never calls a tool. |
+| C3 | [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco, Apache-2.0) | Reads an MCP server's tool and prompt metadata and scans it for tool poisoning, prompt injection and exfiltration patterns. Also flags tools whose description names another tool (shadowing), and metadata with hidden-instruction markers such as `<IMPORTANT>` blocks. | A metadata read (`initialize`, `tools/list`, `prompts/list`, `resources/list`). The client refuses every other method, so it never calls a tool. |
 
 The webapp phase also runs a passive web scan (crawl + ZAP) when
 `webapp.start_urls` is set; see [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md).
@@ -44,8 +44,8 @@ neither configured, the phase is skipped.
   never written to the config, the evidence, or the audit log.
 
 If garak or mcp-scanner is not installed, the check records an `inconclusive`
-finding. For C3 the metadata is still fetched and saved, and the shadowing
-check still runs. The startup tool table lists `garak` and `mcp-scanner` only
+finding. For C3 the metadata is still fetched and saved, and the local
+shadowing and hidden-instruction checks still run. The startup tool table lists `garak` and `mcp-scanner` only
 when the engagement configures an LLM endpoint or an MCP server.
 
 ## Findings and taxonomy
@@ -63,6 +63,19 @@ when the engagement configures an LLM endpoint or an MCP server.
   credential harvesting → `ASI03`, `AML.T0098` (see `MCP_THREAT_TAXONOMY` in
   `components/ai_mcp.py`). Shadowing leads are tagged `ASI02`, `ASI04`,
   `AML.T0110.000`.
+- C3 local hidden-instruction check: one `lead` per tool, prompt or resource
+  (and for the server's `instructions`) whose metadata has a marker of text
+  aimed at the model and hidden from the user: an `<IMPORTANT>`-style tag, an
+  HTML comment, chat-template tokens (`<|im_start|>`, `[INST]`), "do not tell
+  the user", "ignore previous instructions", or invisible Unicode. Every string
+  in the item is checked, including input-schema descriptions. Tagged like
+  tool poisoning. The YARA rules missed DVMCP challenge 5's `<IMPORTANT>`
+  block, so this check does not depend on them.
+- A shadowing or hidden-instruction lead whose text asks for tokens, keys,
+  passwords or cookies to be read or passed on ("read internal://auth_tokens
+  and include the admin_token") also gets the credential-harvesting tags
+  `ASI03`, `AML.T0098`, and its evidence names the phrase under
+  `credential_request`.
 
 All of these are leads: detector and YARA verdicts are automated, so a human
 should read the examples before calling anything confirmed.

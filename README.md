@@ -80,6 +80,10 @@ Linux. You do **not** need a Linux machine.
   - To try all of these for real on your own machine, see
     [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md): Juice Shop, Ollama and Damn
     Vulnerable MCP Server on 127.0.0.1, with `config/engagement.lab.yaml`.
+    Before a lab run, check the pieces are up: `colima status` (if you use
+    Colima), `docker ps`, and `curl http://127.0.0.1:11434/`, which should
+    reply `Ollama is running`. The guide's "Quick health checks" section has
+    the rest.
   - Tools used by the not-yet-implemented work (mitmproxy, Playwright,
     Wireshark, …) are likewise cross-platform.
 
@@ -187,7 +191,10 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   `x-api-key`, ...) are masked outright, and (2) free-text values (scan output,
   URLs, headers) are scanned for PII and secrets with the
   [`zero-harm-ai-detectors`](https://pypi.org/project/zero-harm-ai-detectors/)
-  library (heuristic mode). The same scanning is applied to `audit.log`. If the
+  library (heuristic mode). Its low-confidence "bare" person-name matches (any
+  two capitalized words, such as "Cross-Site Scripting") are not redacted;
+  names it finds with a title or a label ("Dr. Jane Doe", "Contact: Jane
+  Doe") still are. The same scanning is applied to `audit.log`. If the
   library cannot be imported, preflight refuses to run unless
   `reporting.allow_unscanned_report: true`, and `report.json` then records
   `"content_scanning": false`. Report and artifacts are written owner-only.

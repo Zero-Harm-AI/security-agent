@@ -263,7 +263,10 @@ metadata over the pinned address and saves it as evidence. mcp-scanner then
 runs in its `static` mode on that saved file with the local YARA rules. In
 that mode it opens no network connections, so it cannot bypass the pinning or
 the rate limit. Shadowing needs the whole tool list at once, so the agent
-checks it itself.
+checks it itself. The agent also looks for hidden-instruction markers
+(`<IMPORTANT>` blocks, HTML comments, chat-template tokens, invisible
+Unicode, "do not tell the user") on its own, because the YARA rules do not
+catch every one.
 
 **Why not Snyk agent-scan.** agent-scan (formerly mcp-scan) sends the tool
 descriptions it collects to Snyk's API for analysis. That metadata belongs to
