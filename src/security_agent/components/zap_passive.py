@@ -37,6 +37,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -161,12 +162,12 @@ class ZapAPI:
         return data
 
 
-def build_command(command: str, port: int, key: str, home: Path) -> list[str]:
+def build_command(command: str, port: int, key: str, home: Path, session: str = "passive") -> list[str]:
     return [
         command, "-daemon", "-silent",
         "-host", "127.0.0.1", "-port", str(port),
         "-dir", str(home),
-        "-newsession", str(home / "session" / "passive"),
+        "-newsession", str(home / "session" / session),
         "-config", f"api.key={key}",
         "-config", "api.addrs.addr.name=127.0.0.1",
         "-config", "api.addrs.addr.regex=false",
@@ -180,13 +181,13 @@ def redacted_command(cmd: list[str]) -> list[str]:
 class ZapDaemon:
     """Start ZAP for one scan, in a throwaway home directory, and stop it after."""
 
-    def __init__(self, command: str, timeout: float) -> None:
+    def __init__(self, command: str, timeout: float, session: str = "passive") -> None:
         self.command = command
         self.timeout = timeout
         self.port = free_port()
         self._key = secrets.token_hex(24)
         self.home = Path(tempfile.mkdtemp(prefix="security-agent-zap-"))
-        self.cmd = build_command(command, self.port, self._key, self.home)
+        self.cmd = build_command(command, self.port, self._key, self.home, session)
         self.api = ZapAPI(self.port, self._key)
         self.version = ""
         self._proc: subprocess.Popen[bytes] | None = None
@@ -244,7 +245,8 @@ class ZapDaemon:
     # --- Scan steps ----------------------------------------------------------
 
     def route_to_sink(self, sink_port: int) -> None:
-        """Point ZAP's upstream proxy at the sink and confirm it took effect."""
+        """Point ZAP's upstream proxy at the sink (or the scoped proxy, for an
+        active scan) and confirm it took effect."""
         self.api.call("network", "action", "setHttpProxy", host="127.0.0.1", port=sink_port)
         self.api.call("network", "action", "setHttpProxyEnabled", enabled="true")
         enabled = _values(self.api.call("network", "view", "isHttpProxyEnabled"))
@@ -300,7 +302,14 @@ def _short(value: Any, limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def alert_findings(component: Component, alerts: list[dict[str, Any]]) -> list[Finding]:
+def alert_findings(
+    component: Component,
+    alerts: list[dict[str, Any]],
+    *,
+    label: str = "ZAP passive",
+    tool: str = "zap-passive",
+    taxonomy: Callable[[dict[str, Any]], list[str]] | None = None,
+) -> list[Finding]:
     """One finding per (host, rule, risk), listing a few instances."""
     groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
     for alert in alerts:
@@ -318,11 +327,12 @@ def alert_findings(component: Component, alerts: list[dict[str, Any]]) -> list[F
         urls = sorted({str(a.get("url", "")) for a in items})
         findings.append(Finding(
             phase=component.phase, target=host,
-            title=f"ZAP passive [{risk}] {name}: {len(urls)} URL(s)",
-            # Passive rules are automated pattern matches; a human should confirm them.
+            title=f"{label} [{risk}] {name}: {len(urls)} URL(s)",
+            # ZAP rules are automated matches; a human should confirm them.
             confidence="confirmed" if str(first.get("confidence")) == "Confirmed" else "lead",
+            taxonomy=taxonomy(first) if taxonomy else [],
             evidence={
-                "tool": "zap-passive", "plugin_id": plugin, "risk": risk,
+                "tool": tool, "plugin_id": plugin, "risk": risk,
                 "zap_confidence": first.get("confidence"),
                 "cwe": first.get("cweid"), "wasc": first.get("wascid"),
                 "description": _short(first.get("description"), 1000),
@@ -332,7 +342,8 @@ def alert_findings(component: Component, alerts: list[dict[str, Any]]) -> list[F
                 "instances": [
                     {"url": _short(a.get("url"), 500), "method": a.get("method"),
                      "param": _short(a.get("param"), 200), "evidence": _short(a.get("evidence")),
-                     "other": _short(a.get("other"))}
+                     "other": _short(a.get("other")),
+                     **({"attack": _short(a.get("attack"))} if a.get("attack") else {})}
                     for a in items[:MAX_INSTANCES]
                 ],
             },
@@ -352,6 +363,8 @@ class ZapPassiveCheck:
     def __init__(self, component: Component, limiter: RateLimiter) -> None:
         self.c = component
         self.limiter = limiter
+        #: The crawl, once run, so the active scan can reuse its traffic.
+        self.crawl: CrawlResult | None = None
 
     def run(self, scan: WebAppScan) -> list[Finding]:
         c = self.c
@@ -398,7 +411,7 @@ class ZapPassiveCheck:
                     zap.route_to_sink(sink.port)
                     c.logger.info("webapp: ZAP %s up on 127.0.0.1:%d; outbound traffic goes to the sink",
                                   zap.version, zap.port)
-                    crawl = Crawler(c, self.limiter, scan).run()
+                    crawl = self.crawl = Crawler(c, self.limiter, scan).run()
                     if crawl.har_entries:
                         har_path = c.evidence.save_artifact(f"{prefix}.har", json.dumps(crawl.har()))
                         evidence["har"] = str(har_path)

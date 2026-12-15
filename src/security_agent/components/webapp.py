@@ -14,12 +14,21 @@ The phase runs whatever the engagement configures, in this order:
 - C3 (``ai_mcp``): reads an MCP server's tool and prompt metadata and scans it
   for tool poisoning and shadowing with Cisco's mcp-scanner. A metadata read.
 
-Active web scanning (ZAP active rules, fuzzing) is not built; the manual
-methodology in docs/SECURITY-TESTING-ARCHITECTURE.md covers it. With neither
-start URLs nor AI surfaces configured the phase is skipped.
+- Active web scan (``webapp.active_scan``, see ``zap_active``): ZAP's
+  injection and XSS rules attack the crawled pages, through a scoped loopback
+  proxy that only reaches the pinned start-URL origins. Always needs a human.
 
-Start URLs and AI endpoints are named explicitly in the engagement config, so
-nothing a target returns can add one. Each one's host must pass
+- API checks (``apis``, see ``api_auth``, ``api_schemathesis`` and
+  ``zap_active``), per API in this order: authentication and authorization
+  checks with the configured test identities (JWT flaws, token reuse after
+  logout, BOLA, function-level access, mass assignment); Schemathesis fuzzing
+  and the ZAP API scan from the OpenAPI file; then password guessing and the
+  lockout probe, last because they can lock accounts.
+
+With no start URLs, AI surfaces or APIs configured the phase is skipped.
+
+Start URLs, AI endpoints and APIs are named explicitly in the engagement
+config, so nothing a target returns can add one. Each one's host must pass
 ``ScopeGuard.require`` (preflight checks this too) and is pinned before any
 traffic is sent; every request in the phase shares one rate limiter.
 """
@@ -33,7 +42,10 @@ from ..pinned_http import RateLimiter
 from ..scope import ScopeGuard
 from .ai_llm import GarakCheck
 from .ai_mcp import MCPScanCheck
+from .api_auth import ApiAuthCheck
+from .api_schemathesis import SchemathesisCheck
 from .base import Component, Finding
+from .zap_active import ZapActiveCheck, ZapApiScanCheck
 from .zap_passive import ZapPassiveCheck
 
 
@@ -52,6 +64,10 @@ def surface_scope_problems(config: EngagementConfig, scope: ScopeGuard) -> list[
                 problems.append(
                     f"ai_surfaces.{kind}[{entry.name}]: host {host!r} is not in the authorized scope."
                 )
+    for api in config.apis:
+        host = endpoint_host(api.base_url)
+        if host and not scope.is_in_scope(host):
+            problems.append(f"apis[{api.name}]: host {host!r} is not in the authorized scope.")
     return problems
 
 
@@ -59,7 +75,7 @@ class WebAppComponent(Component):
     phase = "webapp"
     #: Every tool this phase can use (``--check`` lists them all). An instance
     #: narrows this to the checks its engagement configures.
-    required_tools: tuple[str, ...] = ("zap.sh", "garak", "mcp-scanner")
+    required_tools: tuple[str, ...] = ("zap.sh", "garak", "mcp-scanner", "schemathesis")
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -68,30 +84,46 @@ class WebAppComponent(Component):
     @classmethod
     def tools_for(cls, config: EngagementConfig) -> tuple[str, ...]:
         surfaces = config.ai_surfaces
-        return tuple(
-            tool for tool, used in (
-                (config.webapp.zap_command, config.webapp.start_urls),
-                ("garak", surfaces.llm_endpoints),
-                ("mcp-scanner", surfaces.mcp_servers),
-            )
-            if used
-        )
+        tools: list[str] = []
+        for tool, used in (
+            (config.webapp.zap_command, config.webapp.start_urls
+             or any(api.zap_api_scan.enabled for api in config.apis)),
+            ("garak", surfaces.llm_endpoints),
+            ("mcp-scanner", surfaces.mcp_servers),
+            *((api.schemathesis.command, api.schemathesis.enabled) for api in config.apis),
+        ):
+            if used and tool not in tools:
+                tools.append(tool)
+        return tuple(tools)
 
     def run(self, targets: list[str]) -> list[Finding]:
         surfaces = self.config.ai_surfaces
         scan = self.config.webapp
-        if not surfaces and not scan:
+        apis = self.config.apis
+        if not surfaces and not scan and not apis:
             raise NotImplementedError(
-                "WebApp phase: nothing configured (no webapp.start_urls and no ai_surfaces)."
+                "WebApp phase: nothing configured (no webapp.start_urls, ai_surfaces or apis)."
             )
         # One limiter for the whole phase, so rate_limit_rps holds across the crawl and endpoints.
         limiter = RateLimiter(self.config.scope.rate_limit_rps)
         findings: list[Finding] = []
-        if scan:
-            new = ZapPassiveCheck(self, limiter).run(scan)
+
+        def record(new: list[Finding]) -> None:
             for finding in new:
                 self.evidence.record(finding)
             findings.extend(new)
+
+        if scan:
+            passive = ZapPassiveCheck(self, limiter)
+            record(passive.run(scan))
+            if scan.active_scan.enabled:
+                record(ZapActiveCheck(self, limiter, passive.crawl).run(scan))
+        for api in apis:
+            check = ApiAuthCheck(self, limiter, api)
+            record(check.run_access())
+            record(SchemathesisCheck(check, limiter).run())
+            record(ZapApiScanCheck(check, limiter).run())
+            record(check.run_login_attacks())
         for endpoint in surfaces.llm_endpoints:
             new = GarakCheck(self, limiter).run(endpoint)
             for finding in new:

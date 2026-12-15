@@ -45,6 +45,37 @@ webapp:
   max_requests: 300
   max_depth: 5
   zap_command: "zap.sh"      # macOS: /Applications/ZAP.app/Contents/Java/zap.sh
+  # ZAP active scan (injection and XSS rules) after the crawl, through the
+  # agent's scoped loopback proxy. Always needs a human at the terminal.
+  # See docs/WEBAPP-ACTIVE-SCAN.md.
+  active_scan:
+    enabled: false
+    methods: [GET]           # others need permissions.destructive_checks: true
+    max_requests: 5000
+
+# APIs tested for authentication and authorization flaws (OWASP API Security
+# Top 10), with test identities you control. Every option and its guardrails:
+# docs/API-SECURITY-CHECKS.md.
+apis: []
+#  - name: shop-api
+#    base_url: "https://staging.example.com/api"
+#    openapi_spec: "specs/shop-openapi.json"      # local file
+#    login: {path: /login, body: {email: "$USERNAME", password: "$PASSWORD"}, token_field: token}
+#    logout: {path: /logout}
+#    check_path: /me                              # needs a valid token
+#    identities:                                  # test accounts only, never real users
+#      - {name: user-a, role: user, username: a@test.example, password_env: SHOP_USER_A_PASSWORD}
+#      - {name: user-b, role: user, token_env: SHOP_USER_B_TOKEN}
+#      - {name: admin, role: admin, username: admin@test.example, password_env: SHOP_ADMIN_PASSWORD}
+#    objects: [{path: /orders/1001, owner: user-a}]                 # BOLA
+#    privileged_endpoints: [{path: /admin/users, allowed_roles: [admin]}]
+#    mass_assignment:
+#      - {path: /me, method: patch, identity: user-a, body: {name: x}, extra_fields: {role: admin},
+#         verify_path: /me}
+#    password_guessing: {accounts: [qa-weak@test.example], lockout_threshold: 5}
+#    lockout_probe: {identity: user-b, attempts: 10}
+#    schemathesis: {enabled: true, identity: user-a}
+#    zap_api_scan: {enabled: true, identity: user-a}
 
 # AI surfaces for the webapp phase (garak, mcp-scanner). Each URL's host must
 # be in scope above. See docs/AI-SURFACE-CHECKS.md for every option.

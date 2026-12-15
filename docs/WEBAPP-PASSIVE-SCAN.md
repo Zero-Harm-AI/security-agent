@@ -7,7 +7,9 @@ requests only. It still sends real requests (one per page it visits), so it
 goes through the approval gate like the other webapp checks.
 
 The engagement names where to start under `webapp.start_urls`. With no start
-URLs (and no `ai_surfaces`), the webapp phase is skipped as before.
+URLs (and no `ai_surfaces` or `apis`), the webapp phase is skipped as before.
+The optional active scan that follows it (ZAP's injection and XSS rules) is
+described in [`WEBAPP-ACTIVE-SCAN.md`](WEBAPP-ACTIVE-SCAN.md).
 
 ## How it works: the agent crawls, ZAP only analyzes
 

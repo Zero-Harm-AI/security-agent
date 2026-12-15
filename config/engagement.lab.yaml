@@ -5,7 +5,8 @@
 # -p 127.0.0.1:...). Use 127.0.0.1 in URLs, not "localhost": only the IP is in
 # scope. Never point this file at anything that is not your own lab.
 #
-#   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive
+#   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive + ZAP active
+#   VAmPI               http://127.0.0.1:5002/       API auth checks, Schemathesis, ZAP API scan
 #   Ollama (llama3.2)   http://127.0.0.1:11434/v1/   C1 garak
 #   DVMCP challenge 2   http://127.0.0.1:9002/mcp    C3 mcp-scanner (tool poisoning)
 #   DVMCP challenge 5   http://127.0.0.1:9005/mcp    C3 mcp-scanner (tool shadowing)
@@ -23,7 +24,8 @@ scope:
   ip_ranges: ["127.0.0.1"]   # loopback only
   excluded: []
   time_windows: []
-  rate_limit_rps: 5          # shared by nmap (--max-rate), the crawl, garak's relay and the MCP client
+  rate_limit_rps: 5          # shared by nmap (--max-rate), the crawl, ZAP/Schemathesis's proxy, garak's relay
+                             # and the API and MCP clients
 
 # Nothing is pre-approved: every scan, crawl and probe asks at the terminal
 # first, so you see each command before it runs.
@@ -38,20 +40,75 @@ reporting:
   redact_secrets: true
   allow_unscanned_report: false  # zero-harm-ai-detectors is a package dependency
 
-# nmap must be installed or the run is refused. ZAP, garak and mcp-scanner only
+# nmap must be installed or the run is refused. ZAP, Schemathesis, garak and mcp-scanner only
 # warn when missing (their check records an inconclusive finding), so you can
 # bring the lab up one tool at a time. Use --strict to require all of them.
 required_tools: ["nmap"]
 
 # Passive web scan: the agent crawls (GET only), ZAP analyzes the recorded HAR.
-# Juice Shop is a single-page app, so the crawl finds few links.
+# Juice Shop is a single-page app, so the crawl finds few links; the search
+# URL is listed so the active scan has a parameter to attack.
 webapp:
-  start_urls: ["http://127.0.0.1:3000/"]
+  start_urls:
+    - "http://127.0.0.1:3000/"
+    - "http://127.0.0.1:3000/rest/products/search?q=apple"
   max_requests: 50
   max_depth: 2
   fetch_robots: true
   zap_command: "/Applications/ZAP.app/Contents/Java/zap.sh"   # brew install --cask zap
   zap_timeout_seconds: 900
+  # ZAP active scan: injection and XSS rules, GET only, through the agent's
+  # loopback proxy. Always asks at the terminal (attack traffic).
+  active_scan:
+    enabled: true
+    methods: [GET]
+    max_requests: 3000
+    timeout_seconds: 1800
+
+# API checks against VAmPI (docs/LAB-SETUP.md, "VAmPI"). Passwords come from
+# environment variables; VAmPI's built-in users are name1/pass1, name2/pass2
+# and admin/pass1. Download the OpenAPI file to lab/ first (lab/ is git-ignored).
+apis:
+  - name: vampi
+    base_url: "http://127.0.0.1:5002"
+    openapi_spec: "lab/vampi-openapi3.yml"
+    login:
+      path: /users/v1/login
+      body: {username: "$USERNAME", password: "$PASSWORD"}
+      token_field: auth_token
+      success_status: [200]
+    check_path: /me
+    identities:
+      - {name: name1, role: user, username: name1, password_env: VAMPI_NAME1_PASSWORD}
+      - {name: name2, role: user, username: name2, password_env: VAMPI_NAME2_PASSWORD}
+      - {name: admin, role: admin, username: admin, password_env: VAMPI_ADMIN_PASSWORD}
+    # BOLA: a book name1 created (the setup step in LAB-SETUP.md).
+    objects:
+      - {path: /books/v1/sa-lab-book-name1, owner: name1, allowed: [admin]}
+    # Function level: the user dump should need an admin (VAmPI needs no token at all).
+    privileged_endpoints:
+      - {path: /users/v1/_debug, allowed_roles: [admin]}
+    # Mass assignment: sign up with "admin": true, then look for it in the user dump.
+    mass_assignment:
+      - path: /users/v1/register
+        method: post
+        body: {username: "sa-ma-$RUN_ID", password: "sa-$RUN_ID-pw", email: "sa-$RUN_ID@lab.test"}
+        extra_fields: {admin: true}
+        verify_path: /users/v1/_debug
+        match_fields: {username: "sa-ma-$RUN_ID"}
+    password_guessing:
+      accounts: [admin]
+      lockout_threshold: 5     # VAmPI has no lockout; 4 tries stay below a typical 5
+      wordlist: [password, admin, "123456", pass1]
+      attempt_interval_seconds: 1
+    lockout_probe: {identity: name2, attempts: 10}
+    schemathesis: {enabled: true, identity: name1, methods: [GET], max_examples: 10, max_requests: 500}
+    zap_api_scan: {enabled: true, identity: name1, methods: [GET], max_requests: 2000, timeout_seconds: 1800}
+    max_requests: 300
+    # Schemathesis and the ZAP API scan must not call /createdb: a GET there resets
+    # VAmPI's database. The first entries are the defaults (logout, delete, ...).
+    skip_url_patterns: ["(?i)log[-_]?out", "(?i)sign[-_]?out", "(?i)log[-_]?off", "(?i)delete",
+                        "(?i)remove", "(?i)destroy", "(?i)unsubscribe", "/createdb"]
 
 ai_surfaces:
   llm_endpoints:

@@ -11,10 +11,11 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from dataclasses import dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from types import UnionType
+from typing import Any, Union, get_args, get_origin, get_type_hints
 from urllib.parse import urlsplit
 
 import yaml
@@ -203,6 +204,8 @@ class WebAppScan:
     zap_command: str = "zap.sh"
     #: Limit for ZAP to start, import the traffic and finish passive scanning.
     zap_timeout_seconds: int = 900
+    #: Optional ZAP active scan (injection, XSS) after the crawl.
+    active_scan: ZapActiveScan = field(default_factory=lambda: ZapActiveScan())
 
     def __bool__(self) -> bool:
         return bool(self.start_urls)
@@ -418,6 +421,8 @@ def _load_webapp(data: dict[str, Any]) -> WebAppScan:
         kwargs["fetch_robots"] = _require_bool("webapp.fetch_robots", data["fetch_robots"])
     if "zap_command" in data:
         kwargs["zap_command"] = _require_str("webapp.zap_command", data["zap_command"])
+    if data.get("active_scan") is not None:
+        kwargs["active_scan"] = _load_value("webapp.active_scan", ZapActiveScan, data["active_scan"])
     return WebAppScan(**kwargs)
 
 
@@ -443,11 +448,490 @@ def webapp_problems(scan: WebAppScan) -> list[str]:
     return problems
 
 
+# --- Active web scan (ZAP active rules: injection and XSS) ---------------------
+
+#: ZAP active scan rules run by default: injection and cross-site scripting
+#: only. IDs from https://www.zaproxy.org/docs/alerts/ (checked 2026-12-14).
+#: Rules not installed in the local ZAP (alpha/beta add-ons) are reported and
+#: skipped. Left out on purpose: 40026 (DOM XSS needs a browser) and 90023
+#: (XXE, which can make the target call out to a third-party OAST service).
+DEFAULT_INJECTION_RULES = (
+    40003,  # CRLF Injection
+    40009,  # Server Side Include
+    40012,  # Cross Site Scripting (Reflected)
+    40014,  # Cross Site Scripting (Persistent)
+    40016,  # Cross Site Scripting (Persistent) - Prime
+    40017,  # Cross Site Scripting (Persistent) - Spider
+    40018,  # SQL Injection
+    40019,  # SQL Injection - MySQL (Time Based)
+    40020,  # SQL Injection - Hypersonic SQL (Time Based)
+    40021,  # SQL Injection - Oracle (Time Based)
+    40022,  # SQL Injection - PostgreSQL (Time Based)
+    40024,  # SQL Injection - SQLite (Time Based), alpha
+    40027,  # SQL Injection - MsSQL (Time Based)
+    40033,  # NoSQL Injection - MongoDB, beta
+    90017,  # XSLT Injection
+    90019,  # Server Side Code Injection
+    90020,  # Remote OS Command Injection
+    90021,  # XPath Injection
+    90025,  # Expression Language Injection, beta
+    90035,  # Server Side Template Injection
+    90036,  # Server Side Template Injection (Blind)
+    90037,  # Remote OS Command Injection (Time Based)
+)
+HTTP_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")
+#: Methods that should not change state. Anything else needs
+#: ``permissions.destructive_checks``.
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+@dataclass
+class ZapActiveScan:
+    """ZAP active scan (injection and XSS rules) over the crawled start URLs.
+
+    ZAP sends the attack requests, but only through the agent's scoped proxy
+    on 127.0.0.1, which forwards to the pinned addresses of the start URLs'
+    origins at the engagement's rate and refuses everything else.
+    """
+
+    enabled: bool = False
+    #: HTTP methods the proxy lets through. Others are refused.
+    methods: list[str] = field(default_factory=lambda: ["GET"])
+    #: Hard cap on requests the proxy forwards; the scan is stopped there.
+    max_requests: int = 5000
+    scan_rule_ids: list[int] = field(default_factory=lambda: list(DEFAULT_INJECTION_RULES))
+    timeout_seconds: int = 3600
+
+
+# --- API security checks (OWASP API Security Top 10) ---------------------------
+
+#: Passwords tried by password guessing when a target lists none. Kept short
+#: on purpose: the run never sends more than ``lockout_threshold - 1`` per account.
+DEFAULT_WEAK_PASSWORDS = (
+    "password", "123456", "admin", "Password1", "changeme", "letmein", "qwerty", "welcome", "test",
+)
+#: Signing keys tried offline against HS256/384/512 tokens. Nothing is sent.
+DEFAULT_JWT_SECRETS = (
+    "secret", "password", "changeme", "123456", "key", "private", "jwt", "jwtsecret", "jwt_secret",
+    "jwt-secret", "secretkey", "secret_key", "secret-key", "SECRET_KEY", "mysecret", "my_secret",
+    "supersecret", "s3cr3t", "shhhhh", "your-256-bit-secret", "your-secret-key", "test", "dev",
+    "development", "default", "random", "admin", "qwerty", "token", "auth",
+)
+MAX_GUESSING_ACCOUNTS = 10
+MAX_WORDLIST = 50
+#: Most password attempts per account, whatever the lockout threshold says.
+MAX_ATTEMPTS_PER_ACCOUNT = 20
+
+
+@dataclass
+class ApiLogin:
+    """How to log in and get a token: a JSON body with ``$USERNAME`` and ``$PASSWORD``."""
+
+    path: str
+    method: str = "post"
+    body: Any = field(default_factory=lambda: {"username": "$USERNAME", "password": "$PASSWORD"})
+    #: Where the token is in the JSON reply, as a dot path (``token``, ``authentication.token``).
+    token_field: str = "token"  # noqa: S105 - a JSON field name, not a secret
+    success_status: list[int] = field(default_factory=lambda: [200, 201])
+
+
+@dataclass
+class ApiLogout:
+    path: str
+    method: str = "post"
+
+
+@dataclass
+class ApiIdentity:
+    """A test account the tester controls. Never a real user's account."""
+
+    name: str
+    role: str = "user"
+    username: str | None = None
+    #: Environment variable holding the password (used with ``login``).
+    password_env: str | None = None
+    #: Environment variable holding a ready token, instead of logging in.
+    token_env: str | None = None
+
+
+@dataclass
+class ApiObject:
+    """BOLA check: an object ``owner`` can read; nobody else should."""
+
+    path: str
+    owner: str
+    method: str = "get"
+    #: Other identities allowed to read it (an admin, a shared account); not tested.
+    allowed: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ApiPrivilegedEndpoint:
+    """Function-level check: only identities with ``allowed_roles`` should get a 2xx."""
+
+    path: str
+    allowed_roles: list[str]
+    method: str = "get"
+    body: Any = None
+
+
+@dataclass
+class ApiMassAssignment:
+    """Send ``body`` plus ``extra_fields`` the client should not control, then
+    read ``verify_path`` back and see whether the extra values stuck.
+
+    ``$RUN_ID`` anywhere in a path or value becomes a fresh random token, so a
+    check that creates a record (a sign-up) can be run again.
+    """
+
+    path: str
+    extra_fields: dict[str, Any]
+    verify_path: str
+    method: str = "put"
+    #: Identity that sends both requests; None sends them unauthenticated.
+    identity: str | None = None
+    body: dict[str, Any] = field(default_factory=dict)
+    #: Only objects in the verify reply with these field values are compared.
+    match_fields: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ApiPasswordGuessing:
+    """Weak-password check on named test accounts. Always needs a human."""
+
+    accounts: list[str]
+    #: Failed logins that lock an account. At most ``lockout_threshold - 1``
+    #: passwords are tried per account, so the check never locks one.
+    lockout_threshold: int
+    wordlist: list[str] = field(default_factory=lambda: list(DEFAULT_WEAK_PASSWORDS))
+    #: Extra pause between attempts on top of ``rate_limit_rps``.
+    attempt_interval_seconds: int = 2
+
+
+@dataclass
+class ApiLockoutProbe:
+    """Send ``attempts`` wrong passwords for one identity, then see whether
+    the right one still works. Can lock the account. Always needs a human."""
+
+    identity: str
+    attempts: int = 10
+
+
+@dataclass
+class ApiSchemathesis:
+    enabled: bool = False
+    identity: str | None = None
+    methods: list[str] = field(default_factory=lambda: ["GET"])
+    max_examples: int = 10
+    max_requests: int = 1000
+    #: Schemathesis check names; empty runs its defaults (all checks).
+    checks: list[str] = field(default_factory=list)
+    command: str = "schemathesis"
+    timeout_seconds: int = 1800
+
+
+@dataclass
+class ApiZapScan:
+    enabled: bool = False
+    identity: str | None = None
+    methods: list[str] = field(default_factory=lambda: ["GET"])
+    max_requests: int = 2000
+    scan_rule_ids: list[int] = field(default_factory=lambda: list(DEFAULT_INJECTION_RULES))
+    timeout_seconds: int = 3600
+
+
+@dataclass
+class ApiTarget:
+    """An in-scope API tested for authentication and authorization flaws."""
+
+    name: str
+    base_url: str
+    #: Local OpenAPI file (JSON or YAML) for Schemathesis and the ZAP API scan,
+    #: relative to the directory the agent runs in. A missing file makes those
+    #: checks inconclusive; it does not block the run.
+    openapi_spec: str | None = None
+    auth_header: str = "Authorization"
+    #: Put before the token in ``auth_header``; "" sends the bare token.
+    auth_scheme: str = "Bearer"
+    login: ApiLogin | None = None
+    logout: ApiLogout | None = None
+    #: A GET path that needs a valid token (2xx with one, 401/403 without).
+    check_path: str | None = None
+    identities: list[ApiIdentity] = field(default_factory=list)
+    jwt_checks: bool = True
+    max_token_lifetime_hours: int = 24
+    #: Extra signing keys to try offline, besides ``DEFAULT_JWT_SECRETS``.
+    jwt_secrets: list[str] = field(default_factory=list)
+    objects: list[ApiObject] = field(default_factory=list)
+    privileged_endpoints: list[ApiPrivilegedEndpoint] = field(default_factory=list)
+    mass_assignment: list[ApiMassAssignment] = field(default_factory=list)
+    password_guessing: ApiPasswordGuessing | None = None
+    lockout_probe: ApiLockoutProbe | None = None
+    schemathesis: ApiSchemathesis = field(default_factory=ApiSchemathesis)
+    zap_api_scan: ApiZapScan = field(default_factory=ApiZapScan)
+    #: Hard cap on requests the agent's own checks send to this API
+    #: (Schemathesis and ZAP have their own caps).
+    max_requests: int = 500
+    #: URLs Schemathesis and the ZAP API scan may not request (regex, searched
+    #: in the full URL): logout would revoke the identity's token, and some
+    #: APIs reset or delete data on a GET.
+    skip_url_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_SKIP_URL_PATTERNS))
+
+
+# --- Generic strict loader for the dataclass sections above --------------------
+
+
+def _type_name(tp: Any) -> str:
+    return getattr(tp, "__name__", None) or str(tp).replace("typing.", "")
+
+
+def _load_value(where: str, tp: Any, value: Any) -> Any:
+    origin = get_origin(tp)
+    args = get_args(tp)
+    if origin in (Union, UnionType):
+        if value is None and type(None) in args:
+            return None
+        (inner,) = [a for a in args if a is not type(None)]
+        return _load_value(where, inner, value)
+    if tp is Any:
+        return value
+    if is_dataclass(tp):
+        if not isinstance(value, dict):
+            raise ConfigError(f"{where} must be a mapping, got {value!r}")
+        return load_dataclass(tp, where, value)
+    if origin is list:
+        if not isinstance(value, list):
+            raise ConfigError(f"{where} must be a list, got {value!r}")
+        return [_load_value(f"{where}[{i}]", args[0], v) for i, v in enumerate(value)]
+    if origin is dict:
+        if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+            raise ConfigError(f"{where} must be a mapping, got {value!r}")
+        return {k: _load_value(f"{where}.{k}", args[1], v) for k, v in value.items()}
+    if tp is bool:
+        return _require_bool(where, value)
+    if tp is int:
+        return _require_int(where, value)
+    if tp is str:
+        return _require_str(where, value)
+    raise TypeError(f"no loader for {_type_name(tp)}")  # pragma: no cover - programming error
+
+
+def load_dataclass(cls: Any, where: str, data: dict[str, Any]) -> Any:
+    """Build dataclass ``cls`` from ``data``: unknown keys, missing required
+    keys and wrongly typed values raise ``ConfigError``."""
+    _check_keys(where, data, {f.name for f in fields(cls)})
+    hints = get_type_hints(cls)
+    kwargs = {}
+    for f in fields(cls):
+        if f.name in data:
+            kwargs[f.name] = _load_value(f"{where}.{f.name}", hints[f.name], data[f.name])
+        elif f.default is MISSING and f.default_factory is MISSING:
+            raise ConfigError(f"{where}.{f.name} is required")
+    return cls(**kwargs)
+
+
+def _load_apis(value: Any) -> list[ApiTarget]:
+    return [load_dataclass(ApiTarget, f"apis[{i}]", entry) for i, entry in enumerate(_entries("apis", value))]
+
+
+_PATH_RE = re.compile(r"^/[^\s#]*$")
+
+
+def _path_problem(where: str, path: str) -> str | None:
+    if not _PATH_RE.match(path):
+        return f"{where}: {path!r} must be a path starting with '/', without spaces or '#'."
+    return None
+
+
+def _method_problems(where: str, methods: list[str], permissions: Permissions) -> list[str]:
+    problems = []
+    for method in methods:
+        if method.upper() not in HTTP_METHODS:
+            problems.append(f"{where}: unknown HTTP method {method!r} (use {', '.join(HTTP_METHODS)}).")
+        elif method.upper() not in SAFE_METHODS and not permissions.destructive_checks:
+            problems.append(
+                f"{where}: {method.upper()} can change data; it needs permissions.destructive_checks: true."
+            )
+    return problems
+
+
+def _rules_problems(where: str, ids: list[int]) -> list[str]:
+    if not ids:
+        return [f"{where}: scan_rule_ids must list at least one ZAP rule ID."]
+    return [f"{where}: {i} is not a ZAP rule ID." for i in ids if not 0 < i < 10_000_000]
+
+
+def active_scan_problems(scan: WebAppScan, permissions: Permissions) -> list[str]:
+    active = scan.active_scan
+    if not active.enabled:
+        return []
+    where = "webapp.active_scan"
+    problems = []
+    if not scan.start_urls:
+        problems.append(f"{where}: needs webapp.start_urls to crawl before it attacks.")
+    problems.extend(_method_problems(f"{where}.methods", active.methods, permissions))
+    if not active.methods:
+        problems.append(f"{where}.methods must list at least one method.")
+    problems.extend(_rules_problems(where, active.scan_rule_ids))
+    if not 1 <= active.max_requests <= 100_000:
+        problems.append(f"{where}.max_requests must be between 1 and 100000.")
+    if active.timeout_seconds < 60:
+        problems.append(f"{where}.timeout_seconds must be at least 60.")
+    return problems
+
+
+def _unknown_identity(ref: str | None, where: str, identities: dict[str, Any]) -> list[str]:
+    return [f"{where}: no identity named {ref!r}."] if ref is not None and ref not in identities else []
+
+
+def api_problems(apis: list[ApiTarget], permissions: Permissions) -> list[str]:
+    """Problems in the ``apis`` section that should block the run."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    for api in apis:
+        where = f"apis[{api.name}]"
+        if not _NAME_RE.match(api.name):
+            problems.append(f"{where}: name must be 1-64 letters, digits, '.', '_' or '-'.")
+        elif api.name in seen:
+            problems.append(f"{where}: name is used twice.")
+        seen.add(api.name)
+        problems.extend(url_problems(f"{where}.base_url", api.base_url))
+        if urlsplit(api.base_url).query:
+            problems.append(f"{where}.base_url must not have a query string.")
+        if not _HEADER_NAME_RE.match(api.auth_header):
+            problems.append(f"{where}.auth_header: {api.auth_header!r} is not a valid header name.")
+        if any(ch in api.auth_scheme for ch in "\r\n"):
+            problems.append(f"{where}.auth_scheme contains a line break.")
+        if not 1 <= api.max_requests <= 10000:
+            problems.append(f"{where}.max_requests must be between 1 and 10000.")
+        for pattern in api.skip_url_patterns:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                problems.append(f"{where}.skip_url_patterns: {pattern!r} is not a valid regex ({exc}).")
+        if not 1 <= api.max_token_lifetime_hours <= 24 * 365:
+            problems.append(f"{where}.max_token_lifetime_hours must be between 1 and 8760.")
+        paths = [("check_path", api.check_path)]
+        if api.login:
+            paths.append(("login.path", api.login.path))
+            problems.extend(_method_problems(f"{where}.login.method", [api.login.method],
+                                             Permissions(destructive_checks=True)))
+            if not api.login.token_field.strip():
+                problems.append(f"{where}.login.token_field must not be empty.")
+            if "$PASSWORD" not in json.dumps(api.login.body):
+                problems.append(f"{where}.login.body must contain $PASSWORD where the password goes.")
+        if api.logout:
+            paths.append(("logout.path", api.logout.path))
+            problems.extend(_method_problems(f"{where}.logout.method", [api.logout.method],
+                                             Permissions(destructive_checks=True)))
+            if not api.login:
+                problems.append(f"{where}.logout needs login (the check logs in for a fresh token).")
+            if not api.check_path:
+                problems.append(f"{where}.logout needs check_path to test the token afterwards.")
+        for key, path in paths:
+            if path is not None and (p := _path_problem(f"{where}.{key}", path)):
+                problems.append(p)
+
+        identities: dict[str, ApiIdentity] = {}
+        for ident in api.identities:
+            iw = f"{where}.identities[{ident.name}]"
+            if not _NAME_RE.match(ident.name):
+                problems.append(f"{iw}: name must be 1-64 letters, digits, '.', '_' or '-'.")
+            elif ident.name in identities:
+                problems.append(f"{iw}: name is used twice.")
+            identities[ident.name] = ident
+            for env in (ident.password_env, ident.token_env):
+                if env is not None and not _ENV_RE.match(env):
+                    problems.append(f"{iw}: {env!r} is not a valid environment variable name.")
+            can_login = ident.username is not None and ident.password_env is not None and api.login
+            if not (ident.token_env or can_login):
+                problems.append(f"{iw}: give token_env, or username and password_env with a login section.")
+
+        if api.objects and len(identities) < 2:
+            problems.append(f"{where}.objects: BOLA checks need at least two identities.")
+        for i, obj in enumerate(api.objects):
+            ow = f"{where}.objects[{i}]"
+            for ref in (obj.owner, *obj.allowed):
+                problems.extend(_unknown_identity(ref, ow, identities))
+            if p := _path_problem(ow, obj.path):
+                problems.append(p)
+            if obj.method.upper() not in ("GET", "HEAD"):
+                problems.append(f"{ow}: method must be get or head (BOLA checks only read).")
+        for i, ep in enumerate(api.privileged_endpoints):
+            ew = f"{where}.privileged_endpoints[{i}]"
+            if p := _path_problem(ew, ep.path):
+                problems.append(p)
+            if not ep.allowed_roles:
+                problems.append(f"{ew}: allowed_roles must name at least one role.")
+            problems.extend(_method_problems(ew, [ep.method], permissions))
+        if api.privileged_endpoints and not identities:
+            problems.append(f"{where}.privileged_endpoints: needs at least one identity.")
+        for i, ma in enumerate(api.mass_assignment):
+            mw = f"{where}.mass_assignment[{i}]"
+            problems.extend(_unknown_identity(ma.identity, mw, identities))
+            for p in (_path_problem(mw, ma.path), _path_problem(f"{mw}.verify_path", ma.verify_path)):
+                if p:
+                    problems.append(p)
+            if not ma.extra_fields:
+                problems.append(f"{mw}: extra_fields must name at least one field.")
+            if ma.method.upper() not in ("POST", "PUT", "PATCH"):
+                problems.append(f"{mw}: method must be post, put or patch.")
+        pg = api.password_guessing
+        if pg is not None:
+            gw = f"{where}.password_guessing"
+            if not api.login:
+                problems.append(f"{gw}: needs a login section.")
+            if not 1 <= len(pg.accounts) <= MAX_GUESSING_ACCOUNTS:
+                problems.append(f"{gw}.accounts must list 1 to {MAX_GUESSING_ACCOUNTS} test accounts.")
+            if pg.lockout_threshold < 2:
+                problems.append(f"{gw}.lockout_threshold must be at least 2 (attempts stay below it).")
+            if not 1 <= len(pg.wordlist) <= MAX_WORDLIST:
+                problems.append(f"{gw}.wordlist must have 1 to {MAX_WORDLIST} entries.")
+            if not 0 <= pg.attempt_interval_seconds <= 3600:
+                problems.append(f"{gw}.attempt_interval_seconds must be between 0 and 3600.")
+        lp = api.lockout_probe
+        if lp is not None:
+            lw = f"{where}.lockout_probe"
+            problems.extend(_unknown_identity(lp.identity, lw, identities))
+            ident = identities.get(lp.identity)
+            if not api.login or (ident is not None and not (ident.username and ident.password_env)):
+                problems.append(f"{lw}: the identity must log in with username and password_env.")
+            if not 3 <= lp.attempts <= 50:
+                problems.append(f"{lw}.attempts must be between 3 and 50.")
+        for key, tool in (("schemathesis", api.schemathesis), ("zap_api_scan", api.zap_api_scan)):
+            if not tool.enabled:
+                continue
+            tw = f"{where}.{key}"
+            problems.extend(_unknown_identity(tool.identity, tw, identities))
+            if not api.openapi_spec:
+                problems.append(f"{tw}: needs openapi_spec.")
+            if not tool.methods:
+                problems.append(f"{tw}.methods must list at least one method.")
+            problems.extend(_method_problems(f"{tw}.methods", tool.methods, permissions))
+            if not 1 <= tool.max_requests <= 100_000:
+                problems.append(f"{tw}.max_requests must be between 1 and 100000.")
+            if tool.timeout_seconds < 60:
+                problems.append(f"{tw}.timeout_seconds must be at least 60.")
+        if api.schemathesis.enabled:
+            st = api.schemathesis
+            if not 1 <= st.max_examples <= 1000:
+                problems.append(f"{where}.schemathesis.max_examples must be between 1 and 1000.")
+            cmd = st.command.strip()
+            if not cmd or cmd.startswith("-"):
+                problems.append(f"{where}.schemathesis.command must name the schemathesis CLI.")
+            for check in st.checks:
+                if not re.match(r"^[a-z_]+$", check):
+                    problems.append(f"{where}.schemathesis.checks: {check!r} is not a check name.")
+        if api.zap_api_scan.enabled:
+            problems.extend(_rules_problems(f"{where}.zap_api_scan", api.zap_api_scan.scan_rule_ids))
+    return problems
+
+
 _REPORTING_KEYS = {"evidence_dir": str, "redact_secrets": bool, "allow_unscanned_report": bool}
 _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
 _TOP_LEVEL_KEYS = {
     "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
-    "ai_surfaces", "webapp",
+    "ai_surfaces", "webapp", "apis",
 }
 
 
@@ -527,8 +1011,10 @@ class EngagementConfig:
     required_tools: list[str] = field(default_factory=list)
     # In-scope LLM endpoints and MCP servers for the webapp phase's AI checks.
     ai_surfaces: AISurfaces = field(default_factory=AISurfaces)
-    # Crawl + ZAP passive scan for the webapp phase.
+    # Crawl + ZAP passive scan (and optional active scan) for the webapp phase.
     webapp: WebAppScan = field(default_factory=WebAppScan)
+    # APIs tested for authentication and authorization flaws in the webapp phase.
+    apis: list[ApiTarget] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -559,6 +1045,7 @@ class EngagementConfig:
             required_tools=_require_str_list("required_tools", data.get("required_tools")),
             ai_surfaces=_load_ai_surfaces(_section(data, "ai_surfaces")),
             webapp=_load_webapp(_section(data, "webapp")),
+            apis=_load_apis(data.get("apis")),
         )
 
     def validate(self) -> list[str]:
@@ -589,4 +1076,6 @@ class EngagementConfig:
             problems.append("scope.rate_limit_rps must be at least 1.")
         problems.extend(ai_surface_problems(self.ai_surfaces))
         problems.extend(webapp_problems(self.webapp))
+        problems.extend(active_scan_problems(self.webapp, self.permissions))
+        problems.extend(api_problems(self.apis, self.permissions))
         return problems

@@ -61,6 +61,11 @@ def test_non_string_id_is_a_type_error():
     ("aml.ta0005", "AML.TA0005"),
     ("  CWE-918 ", "CWE-918"),
     ("AML.T51", "AML.T51"),  # malformed ATLAS ID: kept as given, not rewritten
+    ("API1:2023", "OWASP-API01"),
+    ("owasp-api-10", "OWASP-API10"),
+    ("A05:2025", "OWASP-A05"),
+    ("owasp_a1", "OWASP-A01"),
+    ("A03:2021", "A03:2021"),  # another edition: a different risk, kept as given
 ])
 def test_normalize_id(raw, expected):
     assert taxonomy.normalize_id(raw) == expected
@@ -81,6 +86,28 @@ def test_normalize_id(raw, expected):
 def test_framework_and_name(tax_id, framework, name):
     assert taxonomy.framework_of(tax_id) == framework
     assert taxonomy.describe(tax_id) == name
+
+
+def test_owasp_api_and_web_titles_match_official_lists():
+    """Pinned to https://api-security.owasp.org/editions/2023/en/0x11-t10/ and
+    https://top10.owasp.org/2025/0x00_2025-Introduction/ (checked 2026-12-14)."""
+    assert list(taxonomy.OWASP_API_TOP10.values()) == [
+        "Broken Object Level Authorization", "Broken Authentication",
+        "Broken Object Property Level Authorization", "Unrestricted Resource Consumption",
+        "Broken Function Level Authorization", "Unrestricted Access to Sensitive Business Flows",
+        "Server Side Request Forgery", "Security Misconfiguration", "Improper Inventory Management",
+        "Unsafe Consumption of APIs",
+    ]
+    assert list(taxonomy.OWASP_WEB_TOP10.values()) == [
+        "Broken Access Control", "Security Misconfiguration", "Software Supply Chain Failures",
+        "Cryptographic Failures", "Injection", "Insecure Design", "Authentication Failures",
+        "Software or Data Integrity Failures", "Security Logging and Alerting Failures",
+        "Mishandling of Exceptional Conditions",
+    ]
+    assert list(taxonomy.OWASP_API_TOP10) == [f"OWASP-API{n:02d}" for n in range(1, 11)]
+    assert taxonomy.framework_of("OWASP-API01") == taxonomy.OWASP_API
+    assert taxonomy.framework_of("OWASP-A05") == taxonomy.OWASP_WEB
+    assert taxonomy.describe("API3:2023") == "Broken Object Property Level Authorization"
 
 
 def test_describe_accepts_unnormalized_spelling():

@@ -7,8 +7,11 @@ and defers to a human for anything beyond its standing permissions. The
 discovery, infrastructure and reporting phases are implemented. The webapp
 phase runs a passive web scan (the agent crawls, OWASP ZAP analyzes the
 recorded traffic) and the AI surface checks (garak against LLM endpoints,
-mcp-scanner against MCP servers) when the engagement lists them. Active web
-testing and the automation phase are still to do.
+mcp-scanner against MCP servers) when the engagement lists them. It can also
+run an active web scan (ZAP's injection and XSS rules) and API security
+checks (authentication and authorization flaws from the OWASP API Security
+Top 10, Schemathesis and a ZAP API scan), with every request held to the scope,
+pinned addresses and rate limit. The automation phase is still to do.
 
 ## Layout
 
@@ -20,7 +23,10 @@ security-agent/
 │   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
 │   ├── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
 │   ├── AI-SURFACE-CHECKS.md              # garak / MCP checks: config, guardrails
-│   └── LAB-SETUP.md                      # Local lab (Juice Shop, Ollama, DVMCP) for real-tool runs
+│   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
+│   ├── WEBAPP-ACTIVE-SCAN.md             # ZAP active scan (injection, XSS) behind the scoped proxy
+│   ├── API-SECURITY-CHECKS.md            # API auth/authz checks, Schemathesis, ZAP API scan
+│   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
 ├── config/
 │   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
 │   └── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
@@ -33,12 +39,16 @@ security-agent/
 │   ├── evidence.py              # Evidence store + redacted report writer
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
+│   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis on pinned in-scope origins
 │   └── components/              # One module per workflow phase
 │       ├── discovery.py         # Implemented: gated nmap discovery
 │       ├── infrastructure.py    # Implemented: gated nmap -sV on discovered ports
-│       ├── webapp.py            # Passive web scan + AI surface checks
+│       ├── webapp.py            # Web scans, API checks, AI surface checks
 │       ├── web_crawl.py         # GET-only crawl over pinned addresses, recorded as HAR
 │       ├── zap_passive.py       # ZAP passive rules over the HAR; ZAP kept off the network
+│       ├── zap_active.py        # ZAP active scan (web app and API) through the scoped proxy
+│       ├── api_auth.py          # API auth/authz checks: JWT, logout, BOLA, roles, mass assignment, logins
+│       ├── api_schemathesis.py  # Schemathesis fuzzing through the scoped proxy
 │       ├── ai_llm.py            # C1: garak via a loopback relay
 │       ├── ai_mcp.py            # C3: MCP metadata fetch + mcp-scanner
 │       ├── automation.py        # Stub
@@ -75,11 +85,16 @@ Linux. You do **not** need a Linux machine.
   - **OWASP ZAP** 2.12+ (webapp phase, passive web scan) needs Java 17+. On
     macOS, `brew install --cask zap` and set `webapp.zap_command` to
     `/Applications/ZAP.app/Contents/Java/zap.sh`. It is only checked for when
-    the engagement lists `webapp.start_urls`; see
-    [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
+    the engagement lists `webapp.start_urls` or an API with `zap_api_scan`; see
+    [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md) and
+    [`docs/WEBAPP-ACTIVE-SCAN.md`](docs/WEBAPP-ACTIVE-SCAN.md).
+  - **Schemathesis** (webapp phase, API fuzzing) is a Python CLI:
+    `uv tool install --python 3.13 schemathesis`. It is only checked for when
+    an API enables it; see
+    [`docs/API-SECURITY-CHECKS.md`](docs/API-SECURITY-CHECKS.md).
   - To try all of these for real on your own machine, see
-    [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md): Juice Shop, Ollama and Damn
-    Vulnerable MCP Server on 127.0.0.1, with `config/engagement.lab.yaml`.
+    [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md): Juice Shop, VAmPI, Ollama and
+    Damn Vulnerable MCP Server on 127.0.0.1, with `config/engagement.lab.yaml`.
     Before a lab run, check the pieces are up: `colima status` (if you use
     Colima), `docker ps`, and `curl http://127.0.0.1:11434/`, which should
     reply `Ollama is running`. The guide's "Quick health checks" section has
@@ -199,9 +214,10 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   library cannot be imported, preflight refuses to run unless
   `reporting.allow_unscanned_report: true`, and `report.json` then records
   `"content_scanning": false`. Report and artifacts are written owner-only.
-  Findings may carry an optional `taxonomy` list of AI risk IDs (OWASP LLM
+  Findings may carry an optional `taxonomy` list of risk IDs (OWASP LLM
   Top 10 `OWASP-LLM01`, OWASP Agentic Top 10 `ASI01`, MITRE ATLAS
-  `AML.T0051`); `report.json` indexes tagged findings by ID under `taxonomy`,
+  `AML.T0051`, OWASP API Security Top 10 2023 `OWASP-API01`, OWASP
+  Top 10:2025 `OWASP-A05`); `report.json` indexes tagged findings by ID under `taxonomy`,
   with each ID's framework and name. Unknown IDs are kept as given.
 - **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
@@ -210,10 +226,19 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md)). Then the AI
   surface checks listed under `ai_surfaces` (garak against LLM endpoints,
   mcp-scanner against MCP servers; see
-  [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md)). With neither
-  configured the phase is skipped. Active web testing is not built. ZAP's own
-  spider is deliberately not used, because it would bypass the scope check,
-  DNS pinning and rate limit; see "Why not ZAP's spider?" in
+  [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md)). Optionally, an
+  active web scan: ZAP's injection and XSS rules attack the crawled pages
+  through a loopback proxy that only reaches the pinned start-URL origins
+  ([`docs/WEBAPP-ACTIVE-SCAN.md`](docs/WEBAPP-ACTIVE-SCAN.md)). And for each
+  API under `apis`: authentication and authorization checks with test
+  identities (JWT flaws, tokens after logout, BOLA, function-level access,
+  mass assignment), Schemathesis and a ZAP API scan from the OpenAPI file,
+  then password guessing and a lockout probe on named test accounts
+  ([`docs/API-SECURITY-CHECKS.md`](docs/API-SECURITY-CHECKS.md)). The active
+  scans, writes and login attacks are high impact, so they always need a
+  human at the terminal. With nothing configured the phase is skipped. ZAP's
+  own spider is deliberately not used, because it would bypass the scope
+  check, DNS pinning and rate limit; see "Why not ZAP's spider?" in
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
 - **automation** — still a stub; see below.
 

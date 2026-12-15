@@ -87,12 +87,17 @@ def test_lab_config_is_valid_and_loopback_only():
 
     assert surface_scope_problems(cfg, ScopeGuard(cfg.scope, resolver=no_dns)) == []
     urls = [*cfg.webapp.start_urls, *(e.url for e in cfg.ai_surfaces.llm_endpoints),
-            *(s.url for s in cfg.ai_surfaces.mcp_servers)]
+            *(s.url for s in cfg.ai_surfaces.mcp_servers), *(a.base_url for a in cfg.apis)]
     assert urls and all(ipaddress.ip_address(endpoint_host(u)).is_loopback for u in urls)
     # Nothing pre-approved: every scan, crawl and probe asks first.
     assert cfg.require_human_approval is True
     assert not any(vars(cfg.permissions).values())
     assert all(s.analyzers == ["yara"] for s in cfg.ai_surfaces.mcp_servers)
+    # Active checks stay read-only by method; state-changing ones still ask (high impact).
+    assert cfg.webapp.active_scan.methods == ["GET"]
+    for api in cfg.apis:
+        assert api.schemathesis.methods == ["GET"] and api.zap_api_scan.methods == ["GET"]
+        assert all(i.password_env and not i.token_env for i in api.identities)  # nothing secret in the file
 
 
 def test_load_valid_yaml(tmp_path):

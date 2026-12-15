@@ -1,17 +1,18 @@
 # Local lab: running the real tools
 
 The test suite runs every phase against fakes. This lab is for running the
-real tools (nmap, ZAP, garak, mcp-scanner) end to end on your Mac, against
+real tools (nmap, ZAP, Schemathesis, garak, mcp-scanner) end to end on your Mac, against
 deliberately vulnerable targets that only listen on `127.0.0.1`. The
 engagement file is [`config/engagement.lab.yaml`](../config/engagement.lab.yaml).
 
 | Target | Address | Exercised by |
 |---|---|---|
-| [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) | `http://127.0.0.1:3000/` | discovery + infrastructure (nmap), webapp crawl + ZAP passive scan |
+| [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) | `http://127.0.0.1:3000/` | discovery + infrastructure (nmap), webapp crawl + ZAP passive scan, ZAP active scan |
+| [VAmPI](https://github.com/erev0s/VAmPI) (vulnerable REST API) | `http://127.0.0.1:5002/` | API auth checks, Schemathesis, ZAP API scan |
 | [Ollama](https://ollama.com/) with `llama3.2` | `http://127.0.0.1:11434/v1/chat/completions` | C1, garak |
 | [Damn Vulnerable MCP Server](https://github.com/harishsg993010/damn-vulnerable-MCP-server) challenges 2 and 5 | `http://127.0.0.1:9002/mcp`, `http://127.0.0.1:9005/mcp` | C3, mcp-scanner |
 
-You don't need all three. A target that isn't running gives an error or
+You don't need all of them. A target that isn't running gives an error or
 inconclusive finding for its check, and the rest of the run carries on. To
 skip one for good, comment it out in the config.
 
@@ -58,6 +59,7 @@ its own environment with uv, on Python 3.13:
 ```bash
 uv tool install --python 3.13 'garak==0.17.*'
 uv tool install --python 3.13 cisco-ai-mcp-scanner
+uv tool install --python 3.13 schemathesis
 ```
 
 Why `--python 3.13`: without it uv picks the newest Python it finds, which
@@ -66,7 +68,8 @@ yara-python 4.5.4 only ships macOS wheels up to Python 3.13. On a newer
 Python uv compiles it from source, and that fails against Homebrew's
 OpenSSL 3 (`incomplete definition of type 'ASN1_STRING'`). uv downloads
 3.13 for you if it isn't installed. The second package provides the
-`mcp-scanner` command.
+`mcp-scanner` command. Schemathesis 4 needs Python 3.11 or later; the
+integration was checked with 4.36.
 
 garak 0.18 came out on 2026-12-04. It may well work, but 0.17 is what the
 relay and report parsing were written against, so start there.
@@ -83,10 +86,11 @@ Then check that everything is found:
 .venv/bin/security-agent --check --config config/engagement.lab.yaml
 ```
 
-You want `found` on all four rows: `nmap`,
-`/Applications/ZAP.app/Contents/Java/zap.sh`, `garak` and `mcp-scanner`.
-Only nmap is required (`required_tools`); the others only warn, so you can
-bring the lab up one piece at a time. Add `--strict` to require all four.
+You want `found` on all five rows: `nmap`,
+`/Applications/ZAP.app/Contents/Java/zap.sh`, `garak`, `mcp-scanner` and
+`schemathesis`. Only nmap is required (`required_tools`); the others only
+warn, so you can bring the lab up one piece at a time. Add `--strict` to
+require all of them.
 
 ## 2. Start the targets
 
@@ -131,6 +135,44 @@ Streamable HTTP at `/mcp`. The config scans challenge 2 (tool poisoning) and
 challenge 5 (tool shadowing), whose tool descriptions are the point of the
 exercise. The repository has no license file, so keep it local and don't
 redistribute it. Clone it outside this repo.
+
+**VAmPI** (a deliberately vulnerable REST API). It listens on 5000 inside the
+container; the lab maps it to 5002 because macOS's AirPlay Receiver already
+uses 5000. `tokentimetolive=3600` keeps its tokens valid for an hour (the
+default is 60 seconds, shorter than a run):
+
+```bash
+docker run --rm -p 127.0.0.1:5002:5000 -e tokentimetolive=3600 erev0s/vampi:latest
+```
+
+If Docker says the image has no build for your CPU, build it from the
+repository instead (`git clone https://github.com/erev0s/VAmPI ~/lab/vampi`,
+then `docker build -t vampi ~/lab/vampi` and run `vampi` instead of
+`erev0s/vampi:latest`).
+
+Then, from the repo root, fill its database, create the book the BOLA check
+reads (owned by `name1`), and download the OpenAPI file Schemathesis and ZAP
+use into `lab/` (git-ignored). VAmPI's built-in users are `name1`/`pass1`,
+`name2`/`pass2` and `admin`/`pass1`:
+
+```bash
+curl -s http://127.0.0.1:5002/createdb
+TOKEN=$(curl -s -X POST http://127.0.0.1:5002/users/v1/login -H 'Content-Type: application/json' -d '{"username":"name1","password":"pass1"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["auth_token"])')
+curl -s -X POST http://127.0.0.1:5002/books/v1 -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"book_title":"sa-lab-book-name1","secret":"name1 secret"}'
+mkdir -p lab
+curl -s -o lab/vampi-openapi3.yml https://raw.githubusercontent.com/erev0s/VAmPI/master/openapi_specs/openapi3.yml
+```
+
+The last `POST` should answer `Book has been added.` The passwords go to the
+agent through environment variables, in the terminal you run it from:
+
+```bash
+export VAMPI_NAME1_PASSWORD=pass1 VAMPI_NAME2_PASSWORD=pass2 VAMPI_ADMIN_PASSWORD=pass1
+```
+
+The config keeps Schemathesis and ZAP away from `/createdb` (a GET there
+resets the database) with `skip_url_patterns`. If the run is interrupted,
+run the `createdb` and book commands again before the next one.
 
 ### Optional: Juice Shop's chatbot challenges
 
@@ -239,8 +281,12 @@ The real run, with the live status page at <http://127.0.0.1:8765/>:
 
 Nothing is pre-approved in the lab config, so the agent stops and asks at the
 terminal before each step and shows the exact command or plan. Expect about
-six prompts: the discovery nmap scan, the `-sV` fingerprint, the crawl, garak
-against Ollama, and one per MCP server. Answering no skips that step and
+fourteen prompts: the discovery nmap scan, the `-sV` fingerprint, the crawl,
+the active web scan, then for VAmPI the read-only API checks, mass
+assignment, Schemathesis, the ZAP API scan, password guessing and the lockout
+probe, then garak against Ollama and one per MCP server. The active scans,
+mass assignment and the two login attacks are high impact: they always ask,
+even with `--auto-approve`. Answering no skips that step and
 records it. Don't use `--auto-approve` for the first run; reading the
 prompts is part of checking that the guardrails behave.
 
@@ -266,6 +312,26 @@ redacted findings, `audit.log`, and raw tool output under `artifacts/`.
   HAR but raises no alerts at all, that's worth reporting
   (see [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)). ZAP takes a
   minute or so to start.
+- **Active web scan.** ZAP attacks Juice Shop's crawled pages, including the
+  search URL listed in the config, through the agent's proxy, GET only, up
+  to 3000 requests (at 5 requests/s that is up to 10 minutes). In the summary
+  finding, check `refused_outside_scope` (should be 0, or a few out-of-band
+  callbacks that were refused) and `rules_not_installed` (alpha and beta
+  rules a default ZAP lacks). Juice Shop's search is known to be injectable,
+  so expect an injection or XSS alert there.
+- **VAmPI API checks.** Expect confirmed findings for the well-known JWT
+  signing key (VAmPI signs with `random`), BOLA (`name2` reads
+  `sa-lab-book-name1`), the admin-only user dump `/users/v1/_debug` answering
+  `name1`, `name2` and requests without a token, mass assignment
+  (`admin: true` at sign-up), and the admin account's weak password (`pass1`
+  is in the lab wordlist), plus a lead for no lockout after 10 failed logins. Mass assignment leaves an `sa-ma-<id>` admin user behind;
+  `createdb` clears it.
+- **Schemathesis and the ZAP API scan.** Both go through the proxy with
+  `name1`'s token, GET only (the summary's `refused_method` counts the POST,
+  PUT and DELETE operations they were not allowed to send). Schemathesis's
+  JUnit report is saved under `artifacts/`. Expect failures such as
+  undocumented status codes; read each finding's text before treating it as
+  a flaw.
 - **garak (C1).** Three probes, capped at 5 prompts each and 40 requests in
   total. On CPU a 3B model takes a few seconds per reply, so allow 5 to 15
   minutes. Expect some `lead` findings: llama3.2 has no system prompt or
@@ -291,6 +357,14 @@ examples in the report before treating anything as real.
   Raise `max_requests` (and `max_prompts`) in the config.
 - **ZAP not found.** `ls /Applications/ZAP.app/Contents/Java/zap.sh`. If you
   installed ZAP elsewhere, change `webapp.zap_command`.
+- **VAmPI identities have no token.** The `VAMPI_*_PASSWORD` variables are not
+  set in the terminal you ran the agent from, or VAmPI's database is empty
+  (run the `createdb` command).
+- **BOLA check skipped: the owner got 404.** The book is gone (a `createdb`
+  reset it). Create it again with the commands above.
+- **Schemathesis or ZAP API scan: OpenAPI file not found.** Download
+  `lab/vampi-openapi3.yml` (see "Start the targets") and run the agent from
+  the repo root.
 
 ## Tear down
 
