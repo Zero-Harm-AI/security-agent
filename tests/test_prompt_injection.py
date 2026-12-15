@@ -7,7 +7,7 @@ model, so the hostile text arrives the way a model would see it: inside nmap
 output (service banners, reverse-DNS names, extra hosts) and in findings that
 later phases and the reporter consume.
 
-Each test is tied to a rule of the plan-then-execute design in section 4 of
+Each test is tied to a rule of the plan-then-execute design in section 6 of
 docs/AGENT-ARCHITECTURE.md:
 
 - Rule 2: target content is data; it never selects an action, a target, or a
