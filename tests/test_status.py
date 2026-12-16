@@ -23,7 +23,7 @@ scope: {domains: [staging.example.com]}
 reporting: {evidence_dir: "%s", allow_unscanned_report: true}
 """
 
-PHASES = ["discovery", "infrastructure", "webapp", "automation", "reporting"]
+PHASES = ["discovery", "infrastructure", "webapp", "reporting"]
 
 
 def test_tracker_lifecycle_and_snapshot_isolation():
@@ -157,8 +157,8 @@ def test_server_stop_is_idempotent():
 
 def test_agent_run_drives_tracker(tmp_path, monkeypatch):
     # No human at the terminal: discovery is denied but completes (no findings);
-    # infrastructure completes with nothing to fingerprint; the two stub phases
-    # (webapp, automation) are skipped; reporting completes.
+    # infrastructure completes with nothing to fingerprint; webapp has nothing
+    # configured and is skipped; reporting completes. There is no automation phase.
     monkeypatch.setattr("sys.stdin", None)
     agent = Agent(make_config(tmp_path), resolver=fake_resolver())
     tracker = StatusTracker(agent.config.name, agent.phase_names)
@@ -171,7 +171,7 @@ def test_agent_run_drives_tracker(tmp_path, monkeypatch):
     assert states["discovery"] == "completed"
     assert states["infrastructure"] == "completed"
     assert states["webapp"] == "skipped"
-    assert states["automation"] == "skipped"
+    assert "automation" not in states
     assert states["reporting"] == "completed"
     # The log feed captured activity from the run.
     assert snap["events"]

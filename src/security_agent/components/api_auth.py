@@ -327,13 +327,14 @@ class ApiAuthCheck:
                        confidence=confidence,  # type: ignore[arg-type]
                        evidence={"api": self.api.name, **evidence}, taxonomy=list(taxonomy or []))
 
-    def _approve(self, description: str, *, high_impact: bool) -> bool:
+    def _approve(self, description: str, *, high_impact: bool, step: str = "") -> bool:
         request = ActionRequest(
             phase=self.c.phase, target=self.host,
             description=f"{description} [{self.api.name} {self.api.base_url} via "
                         f"{', '.join(self.addresses)}, {self.c.config.scope.rate_limit_rps}/s]",
             high_impact=high_impact,
             permitted=self.c.config.permissions.active_scanning,
+            step=step,
         )
         return self.c.approval.request(request)
 
@@ -420,7 +421,7 @@ class ApiAuthCheck:
         if unsafe_eps and self._approve(
             "API function-level checks that can change data: " + ", ".join(
                 f"{e.method.upper()} {e.path}" for e in unsafe_eps) + " as identities whose role is not "
-            "allowed, and anonymously", high_impact=True,
+            "allowed, and anonymously", high_impact=True, step="api_function_level_writes",
         ):
             ran = True
             self._guarded(results, lambda: self._function_level(unsafe_eps, baseline=False))
@@ -428,6 +429,7 @@ class ApiAuthCheck:
             f"API mass assignment: {len(api.mass_assignment)} write(s) with extra fields ("
             + ", ".join(f"{m.method.upper()} {m.path}" for m in api.mass_assignment)
             + "), each followed by a read-back. This changes data on the target.", high_impact=True,
+            step="api_mass_assignment",
         ):
             ran = True
             self._guarded(results, self._mass_assignment)
@@ -451,7 +453,7 @@ class ApiAuthCheck:
                 f"Password guessing: {len(pg.accounts)} named test account(s) ({', '.join(pg.accounts)}), "
                 f"at most {per_account} password(s) each (lockout threshold {pg.lockout_threshold}), "
                 f"at least {pg.attempt_interval_seconds}s apart. Only these accounts are tried",
-                high_impact=True,
+                high_impact=True, step="api_password_guessing",
             ):
                 ran = True
                 self._guarded(results, self._password_guessing)
@@ -462,6 +464,7 @@ class ApiAuthCheck:
             if self._approve(
                 f"Lockout probe: {lp.attempts} wrong passwords for {who}, then one login with the right "
                 "password. The account may be locked afterwards", high_impact=True,
+                step="api_lockout_probe",
             ):
                 ran = True
                 self._guarded(results, self._lockout_probe)

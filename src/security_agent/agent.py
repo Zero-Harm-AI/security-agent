@@ -2,10 +2,20 @@
 
 Loads an engagement config, enforces scope, and runs the workflow phases in
 order. Implemented phases run; phases still stubbed are logged and skipped so
-the pipeline completes. The orchestrator does nothing unattended: anything
-beyond standing permissions goes through the human approval gate, and scope or
-time-window violations abort the run. The report is written however the run
-ends, so evidence gathered before an abort is never lost.
+the pipeline completes. Anything beyond standing permissions goes through the
+approval gate, and scope or time-window violations abort the run. High-impact
+steps need a human unless the engagement pre-approves them by ID in
+``unattended_approvals``. The report is written however the run ends, so
+evidence gathered before an abort is never lost.
+
+Scheduling unattended runs (cron, CI, Kubernetes) and alerting are left to
+whoever deploys the agent. It supports them with one command, exit codes, a
+stable report.json, and a comparison with the previous report:
+
+- 0: the run completed (and, with ``--fail-on-new``, found nothing new)
+- 1: refused by preflight, or aborted (scope or time window)
+- 2: config file not found
+- 3: ``--fail-on-new`` is set and the run found new findings at that level
 """
 
 from __future__ import annotations
@@ -22,7 +32,6 @@ from typing import Any
 from .approval import ApprovalGate
 from .audit import RedactingFilter, build_logger
 from .components import (
-    AutomationComponent,
     DiscoveryComponent,
     InfrastructureComponent,
     ReportingComponent,
@@ -32,6 +41,7 @@ from .components.base import Finding
 from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
 from .evidence import EvidenceStore, detectors_available
+from .report_diff import new_at_or_above
 from .scope import Resolver, ScopeError, ScopeGuard, resolve_host
 from .status import StatusLogHandler, StatusServer, StatusTracker
 from .tools import ToolStatus, check_tools, format_tool_table, tool_problems
@@ -41,9 +51,11 @@ PHASES = (
     DiscoveryComponent,
     InfrastructureComponent,
     WebAppComponent,
-    AutomationComponent,
     ReportingComponent,
 )
+
+#: Exit code when ``--fail-on-new`` finds new findings.
+EXIT_NEW_FINDINGS = 3
 
 
 class Agent:
@@ -53,6 +65,7 @@ class Agent:
         *,
         auto_approve: bool = False,
         resolver: Resolver = resolve_host,
+        baseline: str | Path | None = None,
     ) -> None:
         self.config = config
         self.scope = ScopeGuard(config.scope, resolver=resolver)
@@ -68,11 +81,19 @@ class Agent:
         if self.evidence.content_scanning_enabled:
             self.logger.addFilter(RedactingFilter(self.evidence.scan_text))
         self.approval = ApprovalGate(
-            config.require_human_approval, auto_yes=auto_approve, logger=self.logger
+            config.require_human_approval, auto_yes=auto_approve, logger=self.logger,
+            unattended=config.unattended_approvals, scope=self.scope,
+            record=self.evidence.record_unattended_approval,
         )
         deps = (self.scope, self.approval, self.config, self.logger, self.evidence)
         self.components = [phase(*deps) for phase in PHASES]
         self.reporting = self.components[-1]
+        self.reporting.baseline = baseline
+        if config.unattended_approvals:
+            self.logger.info(
+                "approval: pre-approved high-impact steps (unattended_approvals): %s",
+                ", ".join(config.unattended_approvals),
+            )
         self.tool_statuses: list[ToolStatus] = []
 
     @property
@@ -215,7 +236,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Approve actions beyond standing permissions without prompting (use "
              "only for runs you are supervising and have authorized). High-impact "
-             "actions still require a human at the terminal.",
+             "actions still require a human at the terminal, unless the engagement "
+             "lists them in unattended_approvals.",
+    )
+    parser.add_argument(
+        "--baseline",
+        metavar="REPORT",
+        help="Compare findings with this earlier report.json instead of the previous "
+             "report in the evidence directory.",
+    )
+    parser.add_argument(
+        "--fail-on-new",
+        choices=("confirmed", "lead", "inconclusive"),
+        help=f"Exit with code {EXIT_NEW_FINDINGS} if the run found new findings at this "
+             "confidence or above (confirmed > lead > inconclusive), for CI alerts.",
     )
     parser.add_argument(
         "--status-web",
@@ -254,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Invalid config: {exc}", file=sys.stderr)
         return 1
-    agent = Agent(config, auto_approve=args.auto_approve)
+    agent = Agent(config, auto_approve=args.auto_approve, baseline=args.baseline)
 
     problems, warnings = agent.preflight(strict=args.strict)
     print(format_tool_table(agent.tool_statuses))
@@ -286,6 +320,14 @@ def main(argv: list[str] | None = None) -> int:
     except ScopeError as exc:
         print(f"Aborting: {exc}", file=sys.stderr)
         exit_code = 1
+    else:
+        if args.fail_on_new:
+            new = new_at_or_above(agent.evidence.comparison, args.fail_on_new)
+            if new:
+                print(f"{len(new)} new finding(s) at {args.fail_on_new} or above:", file=sys.stderr)
+                for ref in new:
+                    print(f"  - [{ref['confidence']}] {ref['target']}: {ref['title']}", file=sys.stderr)
+                exit_code = EXIT_NEW_FINDINGS
     finally:
         if server is not None:
             _serve_until_interrupt(server)

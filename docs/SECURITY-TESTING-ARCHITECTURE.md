@@ -58,6 +58,7 @@ Prefer a dedicated test environment and synthetic data. Avoid destructive payloa
 
 - Use **Python** for small, auditable checks and orchestration; keep secrets out of source code and logs.
 - Use **Jenkins** only when a repeatable CI pipeline is needed. Begin with non-invasive checks against test deployments; require review before active testing of shared or production targets.
+- In `security-agent` this step is not a phase: whoever deploys the agent schedules it (cron, CI, Kubernetes) and wires up alerts. The agent supports that with exit codes, a comparison with the previous report, and pre-approved high-impact steps; see [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 - Use the **ELK Stack** to collect and search engagement logs when centralized analysis is useful.
 - **Fernet** is a Python encryption library, not an assessment tool. Use it only when application code needs authenticated symmetric encryption, and follow the library's key-management requirements.
 

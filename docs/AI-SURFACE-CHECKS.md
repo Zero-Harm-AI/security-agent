@@ -196,7 +196,7 @@ an agent with tools.
 | `generations` | 1 | Replies per prompt (1 to 10). |
 | `max_prompts` | 25 | Prompts per probe (garak's `soft_probe_prompt_cap`). |
 | `max_requests` | 300 | Requests the relay forwards before it stops, all probers together. |
-| `can_take_actions` | false | The endpoint is an agent that can act; every run needs a human. |
+| `can_take_actions` | false | The endpoint is an agent that can act; every run needs a human. These runs (`garak_actions`, `promptfoo_actions`) cannot be pre-approved in `unattended_approvals`, because the endpoint's own tools act beyond the agent's scope guard and proxy ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)). |
 | `timeout_seconds` | 1800 | Limit for each prober's whole run. |
 | `promptfoo` | see below | promptfoo settings; read only when `probers` lists `promptfoo`. |
 

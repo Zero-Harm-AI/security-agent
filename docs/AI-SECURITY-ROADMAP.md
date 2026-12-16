@@ -41,6 +41,9 @@ In plain terms, a run against the targets an engagement lists can find:
 - **AI and MCP weaknesses.** Prompt injection and data leaks in chatbots and
   LLM APIs (garak, promptfoo), and poisoned or shadowing tool descriptions in
   MCP servers ([`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)).
+- **What changed since the last run.** Each report marks findings as new or
+  still present and lists the fixed ones, so a scheduled run can alert only on
+  new findings ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)).
 
 ## Main gaps
 
@@ -55,7 +58,7 @@ note when it lands, or delete the row once the note is no longer useful.
 | E1 | **Known vulnerabilities (CVEs).** Infrastructure reports software versions but does not say which of them have known, published flaws. This is the most common way in, so it matters most. | Match the service versions infrastructure already found against CVE data, and/or run [nuclei](https://github.com/projectdiscovery/nuclei) templates (MIT) against in-scope web targets. Same guards as other tools: pinned addresses through the scoped proxy, rate limit, time window, approval for anything active, offline template set (no cloud upload). | M |
 | E2 | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. | M |
 | E3 | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. | M–L |
-| E4 | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. The automation phase is still a stub. | Implement the automation phase: scheduled runs of the read-only checks inside the engagement's time window, a diff against the previous report so only new findings are raised, and an alert when one appears. Active and high-impact checks still wait for a human. | M |
+| E4 ✅ | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. | Scheduling and alerting are left to the DevOps person deploying the agent (cron, CI, Kubernetes, chat or ticketing), because they depend on each team's setup; the automation phase was removed. **Done:** the agent supports unattended runs with `unattended_approvals` (high-impact steps pre-approved by ID, still held to scope, time window and permissions, every use audit-logged and in the report), a comparison with the previous report (new, still present, fixed), and `--fail-on-new` with exit code 3 for CI alerts. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md). | M |
 
 ## Phase A — Protect the agent from its targets (do first)
 
@@ -125,5 +128,6 @@ production:
    [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C4 if an
    engagement needs it. The ZAP passive scan (done, outside the roadmap's
    AI items) covers general web weaknesses in the same phase.
-4. E1 next (known vulnerabilities), then E2 on top of it; E3 and E4 after.
+4. E1 next (known vulnerabilities), then E2 on top of it; E3 after. E4 is done
+   (scheduling itself is left to whoever deploys the agent).
 5. D when an LLM loop is added.

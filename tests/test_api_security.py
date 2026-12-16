@@ -539,3 +539,43 @@ def test_api_problems_for_tools(tmp_path):
     assert "zap_api_scan: no identity named 'nobody'" in text
     # A missing spec file does not block the run (the lab config names a file you download).
     assert _problems(openapi_spec=str(tmp_path / "missing.json"), schemathesis=ApiSchemathesis(enabled=True)) == []
+
+
+# --- Pre-approved high-impact steps (unattended_approvals) -------------------------------------------
+
+
+def test_pre_approved_steps_run_with_no_human_and_are_reported(tmp_path, server):
+    cfg = _cfg(tmp_path, server)
+    cfg.unattended_approvals = ["api_mass_assignment", "api_password_guessing"]
+    assert cfg.validate() == []
+    deps = make_deps(cfg, auto_yes=True, prompt=lambda b: None, resolver=fake_resolver({DOMAIN: ["127.0.0.1"]}))
+    comp = WebAppComponent(*deps)
+    comp.run([DOMAIN])
+    # The two listed steps ran with nobody at the terminal ...
+    assert server.profiles["bob"]["role"] == "admin"  # mass-assignment write happened
+    guessed = {n for n, good in server.logins if not good}
+    assert {"weakling", "alice"} <= guessed
+    # ... the unlisted ones did not: no lockout probe, no unsafe function-level calls.
+    assert "bob" not in guessed
+    log = (tmp_path / "evidence" / "audit.log").read_text()
+    assert "pre-approved in unattended_approvals (api_mass_assignment)" in log
+    assert "pre-approved in unattended_approvals (api_password_guessing)" in log
+    assert "DENIED" in log and "high-impact; human required" in log
+    report = json.loads(comp.evidence.write_report(unattended_allowed=cfg.unattended_approvals).read_text())
+    section = report["unattended_approvals"]
+    assert section["allowed"] == ["api_mass_assignment", "api_password_guessing"]
+    assert [u["step"] for u in section["used"]] == ["api_mass_assignment", "api_password_guessing"]
+    assert all(u["target"] == DOMAIN and u["approved_at"] for u in section["used"])
+
+
+def test_pre_approval_is_not_used_outside_the_time_window(tmp_path, server):
+    cfg = _cfg(tmp_path, server)
+    cfg.unattended_approvals = ["api_password_guessing"]
+    cfg.scope.time_windows = ["2000-01-01T00:00:00+00:00/2000-01-02T00:00:00+00:00"]
+    deps = make_deps(cfg, auto_yes=True, prompt=lambda b: None, resolver=fake_resolver({DOMAIN: ["127.0.0.1"]}))
+    aa_check = aa.ApiAuthCheck(WebAppComponent(*deps), aa.RateLimiter(1000), cfg.apis[0])
+    aa_check.prepare()
+    assert aa_check._approve("guess", high_impact=True, step="api_password_guessing") is False
+    log = (tmp_path / "evidence" / "audit.log").read_text()
+    assert "pre-approval of api_password_guessing not used: outside every authorized time window" in log
+    assert deps[4].unattended_approvals_used == []

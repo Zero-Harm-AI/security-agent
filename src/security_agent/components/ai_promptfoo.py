@@ -459,6 +459,8 @@ class PromptfooCheck:
             ),
             high_impact=endpoint.can_take_actions,
             permitted=c.config.permissions.active_scanning,
+            # Never pre-approvable: see approval.HUMAN_ONLY_STEPS.
+            step="promptfoo_actions" if endpoint.can_take_actions else "",
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped promptfoo on %s (not approved)", endpoint.name)

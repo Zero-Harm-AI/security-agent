@@ -87,3 +87,15 @@ ai_surfaces:
 # Actions the permissions above do not allow always need human approval.
 # Setting this to true also asks before actions they do allow.
 require_human_approval: true
+
+# High-impact steps that may run with nobody at the terminal (cron, CI).
+# Empty = every high-impact step asks a human, even with --auto-approve.
+# A listed step still needs permissions.active_scanning: true, in-scope
+# targets and the time window; every use is audit-logged and in report.json.
+# Needs require_human_approval: false. Unknown IDs are refused. IDs:
+#   zap_active_scan, zap_api_scan, schemathesis_writes,
+#   api_function_level_writes, api_mass_assignment,
+#   api_password_guessing, api_lockout_probe
+# garak/promptfoo against can_take_actions endpoints can never be listed.
+# See docs/UNATTENDED-RUNS.md.
+unattended_approvals: []

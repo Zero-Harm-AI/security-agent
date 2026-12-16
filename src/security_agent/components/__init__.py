@@ -5,11 +5,10 @@ EvidenceStore, and exposes a single ``run`` method that returns a list of
 findings. ``discovery``, ``infrastructure``, and ``reporting`` are implemented.
 ``webapp`` runs the passive web scan (``web_crawl`` + ``zap_passive``) and the
 AI surface checks (``ai_llm``, ``ai_mcp``) when the engagement configures them
-and is otherwise skipped; ``automation`` is still a
-stub that raises NotImplementedError.
+and is otherwise skipped. There is no automation phase: scheduling and
+alerting are left to whoever deploys the agent (see docs/AGENT-ARCHITECTURE.md).
 """
 
-from .automation import AutomationComponent
 from .discovery import DiscoveryComponent
 from .infrastructure import InfrastructureComponent
 from .reporting import ReportingComponent
@@ -19,6 +18,5 @@ __all__ = [
     "DiscoveryComponent",
     "InfrastructureComponent",
     "WebAppComponent",
-    "AutomationComponent",
     "ReportingComponent",
 ]

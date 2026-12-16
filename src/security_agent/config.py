@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from .approval import unattended_problems
+
 
 class ConfigError(ValueError):
     """Raised when the engagement file is malformed or ambiguous."""
@@ -1079,7 +1081,7 @@ _REPORTING_KEYS = {"evidence_dir": str, "redact_secrets": bool, "allow_unscanned
 _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
 _TOP_LEVEL_KEYS = {
     "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
-    "ai_surfaces", "webapp", "apis",
+    "ai_surfaces", "webapp", "apis", "unattended_approvals",
 }
 
 
@@ -1163,6 +1165,9 @@ class EngagementConfig:
     webapp: WebAppScan = field(default_factory=WebAppScan)
     # APIs tested for authentication and authorization flaws in the webapp phase.
     apis: list[ApiTarget] = field(default_factory=list)
+    # High-impact step IDs (approval.UNATTENDED_STEPS) that may run without a
+    # human prompt, for unattended runs. Empty keeps every one behind a person.
+    unattended_approvals: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -1194,6 +1199,7 @@ class EngagementConfig:
             ai_surfaces=_load_ai_surfaces(_section(data, "ai_surfaces")),
             webapp=_load_webapp(_section(data, "webapp")),
             apis=_load_apis(data.get("apis")),
+            unattended_approvals=_require_str_list("unattended_approvals", data.get("unattended_approvals")),
         )
 
     def validate(self) -> list[str]:
@@ -1226,4 +1232,22 @@ class EngagementConfig:
         problems.extend(webapp_problems(self.webapp))
         problems.extend(active_scan_problems(self.webapp, self.permissions))
         problems.extend(api_problems(self.apis, self.permissions))
+        problems.extend(self._unattended_problems())
+        return problems
+
+    def _unattended_problems(self) -> list[str]:
+        problems = unattended_problems(self.unattended_approvals)
+        if self.unattended_approvals:
+            if not self.permissions.active_scanning:
+                problems.append(
+                    "unattended_approvals needs permissions.active_scanning: true; every listed step is an "
+                    "active check."
+                )
+            if self.require_human_approval:
+                problems.append(
+                    "unattended_approvals needs require_human_approval: false; otherwise ordinary steps "
+                    "would wait for a person while high-impact ones ran without one."
+                )
+            if len(set(self.unattended_approvals)) != len(self.unattended_approvals):
+                problems.append("unattended_approvals: a step is listed more than once.")
         return problems

@@ -251,6 +251,8 @@ class ZapActiveCheck:
             ),
             high_impact=True,
             permitted=c.config.permissions.active_scanning,
+            step="zap_active_scan",
+            targets=tuple(hosts),
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped the active web scan of %s (not approved)", target)
@@ -337,6 +339,7 @@ class ZapApiScanCheck:
             ),
             high_impact=True,
             permitted=c.config.permissions.active_scanning,
+            step="zap_api_scan",
         )
         if not c.approval.request(request):
             c.logger.info("webapp: %s: ZAP API scan skipped (not approved)", api.name)

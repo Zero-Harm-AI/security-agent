@@ -24,7 +24,12 @@ preflight refuses to run in that state unless the engagement sets
 ``"content_scanning": false``.
 
 ``report.json`` groups findings by confidence and also indexes them by AI risk
-taxonomy ID (``Finding.taxonomy``; see ``security_agent.taxonomy``).
+taxonomy ID (``Finding.taxonomy``; see ``security_agent.taxonomy``). Each
+finding carries a stable ``fingerprint``, and the report compares the run with
+the previous ``report.json`` (kept as ``report.previous.json``) or a given
+baseline: see ``security_agent.report_diff``. It also lists the high-impact
+steps the engagement pre-approved (``unattended_approvals``) and every time
+one was used without a human prompt.
 
 Raw tool output (e.g. nmap XML) is saved next to the report as an artifact. It
 is evidence and is kept verbatim; treat the evidence directory as sensitive.
@@ -37,10 +42,12 @@ import json
 import os
 import re
 from dataclasses import asdict
+from datetime import datetime, timezone
 from logging import Logger
 from pathlib import Path
 from typing import Any
 
+from .report_diff import compare, fingerprint, load_baseline
 from .taxonomy import describe, framework_of
 
 # --- Optional content-scanning backend: zero-harm-ai-detectors ---------------
@@ -102,6 +109,9 @@ class EvidenceStore:
         self._redact = redact_secrets
         self._logger = logger
         self._findings: list[Any] = []
+        self._unattended_used: list[dict[str, Any]] = []
+        #: Comparison section of the last report written (see report_diff).
+        self.comparison: dict[str, Any] | None = None
 
     @property
     def directory(self) -> Path:
@@ -168,21 +178,62 @@ class EvidenceStore:
         _write_private(path, content)
         return path
 
-    def write_report(self) -> Path:
-        """Write findings to <evidence_dir>/report.json and return its path."""
+    def record_unattended_approval(self, entry: dict[str, Any]) -> None:
+        """Note that a pre-approved high-impact step ran without a prompt."""
+        self._unattended_used.append(dict(entry))
+
+    @property
+    def unattended_approvals_used(self) -> list[dict[str, Any]]:
+        return [dict(e) for e in self._unattended_used]
+
+    def write_report(
+        self,
+        *,
+        baseline: str | Path | None = None,
+        unattended_allowed: list[str] | tuple[str, ...] = (),
+    ) -> Path:
+        """Write findings to <evidence_dir>/report.json and return its path.
+
+        The findings are compared with ``baseline`` when given, otherwise with
+        the report.json this directory already holds, which is kept as
+        report.previous.json. The result is also on ``self.comparison``.
+        """
         self._dir.mkdir(parents=True, exist_ok=True)
+        path = self._dir / "report.json"
+        baseline_path: Path | None
+        if baseline is not None:
+            baseline_path = Path(baseline)
+            previous, problem = load_baseline(baseline_path)
+        else:
+            previous, problem = load_baseline(path)
+            baseline_path = None
+            if previous is not None:
+                baseline_path = self._dir / "report.previous.json"
+                _write_private(baseline_path, path.read_text(encoding="utf-8"))
+            elif problem == "not found":
+                problem = "no earlier report"
+        if previous is None and problem and baseline is not None and self._logger:
+            self._logger.warning("reporting: baseline %s %s; not compared", baseline_path, problem)
         records = self.to_dicts()
+        for r in records:
+            r["fingerprint"] = fingerprint(r)
+        self.comparison = compare(records, previous, baseline_path=baseline_path, problem=problem)
         by_confidence: dict[str, list[dict[str, Any]]] = {k: [] for k in _CONFIDENCE_ORDER}
         for r in records:
             by_confidence.setdefault(r.get("confidence", "lead"), []).append(r)
         report = {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "total": len(records),
             "counts": {k: len(v) for k, v in by_confidence.items()},
             "content_scanning": self.content_scanning_enabled,
             "findings": by_confidence,
             "taxonomy": group_by_taxonomy(records),
+            "comparison": self.comparison,
+            "unattended_approvals": {
+                "allowed": list(unattended_allowed),
+                "used": self._redact_value(self._unattended_used),
+            },
         }
-        path = self._dir / "report.json"
         _write_private(path, json.dumps(report, indent=2, sort_keys=True, default=str))
         return path
 

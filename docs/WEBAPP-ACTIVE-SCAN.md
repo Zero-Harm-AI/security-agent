@@ -33,7 +33,7 @@ those requests has to pass.
 
 | Guardrail | How |
 |---|---|
-| Human approval | Always `high_impact`: a human at the terminal must approve, whatever the permissions say, and `--auto-approve` does not count. Injection payloads can change or break data. |
+| Human approval | Always `high_impact`: a human at the terminal must approve, whatever the permissions say, and `--auto-approve` does not count. Injection payloads can change or break data. For unattended runs the engagement can pre-approve it with `unattended_approvals: [zap_active_scan]` (`zap_api_scan` for the API scan); it then still needs `active_scanning`, in-scope hosts and the time window ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)). |
 | Scope and pinning | ZAP only knows the virtual names. The proxy forwards them to the pinned, scope-checked addresses and nowhere else. `.invalid` never resolves, so if ZAP ever bypassed its proxy it would reach nothing. |
 | Everything else refused | Requests for another host, every `CONNECT` (HTTPS tunnels, out-of-band callback services) and anything not routed get 403 and are reported as an inconclusive "ZAP asked to reach ... outside the engagement" finding. |
 | Methods | Only `active_scan.methods` are forwarded (GET by default). Others get 405. Anything besides GET, HEAD and OPTIONS needs `permissions.destructive_checks: true`. |

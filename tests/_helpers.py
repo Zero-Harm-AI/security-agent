@@ -75,6 +75,8 @@ def make_deps(cfg, *, auto_yes=False, prompt=no_human, resolver=None):
     resolver = resolver or fake_resolver({"staging.example.com": [STAGING_IP]})
     scope = ScopeGuard(cfg.scope, resolver=resolver)
     logger = build_logger(name="test", evidence_dir=cfg.reporting["evidence_dir"])
-    approval = ApprovalGate(cfg.require_human_approval, auto_yes=auto_yes, logger=logger, prompt=prompt)
     evidence = EvidenceStore(cfg.reporting["evidence_dir"], cfg.reporting.get("redact_secrets", True), logger=logger)
+    approval = ApprovalGate(cfg.require_human_approval, auto_yes=auto_yes, logger=logger, prompt=prompt,
+                            unattended=cfg.unattended_approvals, scope=scope,
+                            record=evidence.record_unattended_approval)
     return scope, approval, cfg, logger, evidence

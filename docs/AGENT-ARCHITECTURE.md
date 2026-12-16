@@ -15,15 +15,20 @@ hours it may work, and the things it may touch. It walks through in a fixed
 order, writes down everything it sees, and asks a person before it does
 anything risky.
 
-A run goes through five **phases**, always in the same order:
+A run goes through four **phases**, always in the same order:
 
 | # | Phase | In plain words | Status |
 | --- | --- | --- | --- |
 | 1 | **Discovery** | Knock on the doors: which network ports answer? | Built |
 | 2 | **Infrastructure** | Read the nameplates: which software answers on those ports, and which version? | Built |
 | 3 | **Web app** | Test the websites, APIs and AI services named in the config. | Built |
-| 4 | **Automation** | Repeatable checks for later re-testing. | Not built yet (skipped) |
-| 5 | **Reporting** | Write everything up, with secrets blacked out. | Built, always runs |
+| 4 | **Reporting** | Write everything up, with secrets blacked out, and compare with the last run. | Built, always runs |
+
+There is no automation or scheduling phase. When and how often the agent runs,
+and where alerts go, is set up by whoever deploys it (cron, CI, Kubernetes),
+because that depends on each team's setup. The agent makes that easy: one
+command, exit codes, a report compared with the previous one, and a list of
+pre-approved high-impact steps. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 
 There is no AI model making decisions. The order of the steps is fixed in the
 code, and every step is described in advance by the configuration file. That
@@ -58,7 +63,7 @@ phase cannot switch them off.
 | **Config check** | `config.py` | Reads the config strictly. Unknown keys, wrong types, or risky settings without the matching permission stop the run before anything is sent. Data-changing HTTP methods (POST, PUT, DELETE...) need `permissions.destructive_checks: true`. |
 | **Scope guard** | `scope.py` | Says no to anything not on the list. Exclusions always win. Also enforces the allowed time windows. |
 | **Pinning** | `scope.py` (`ScopeGuard.pin`) | Resolves each domain once, checks every address it points to, and hands tools only the checked addresses. This blocks "DNS rebinding", a trick where a domain switches to a different, forbidden address after it was checked. |
-| **Approval gate** | `approval.py` | Asks a person before any step the config's standing permissions do not already allow. **High-impact** steps (ones that could change data, lock accounts, or attack a page) always need a person, even with `--auto-approve`. With no terminal attached, the answer is no. |
+| **Approval gate** | `approval.py` | Asks a person before any step the config's standing permissions do not already allow. **High-impact** steps (ones that could change data, lock accounts, or attack a page) need a person, even with `--auto-approve`, unless the config lists the step's ID in `unattended_approvals`; a listed step still needs its permission, an in-scope target and the time window, and each use is logged and reported ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)). With no terminal attached, the answer is no. |
 | **Rate limit and budget** | `pinned_http.py` | All traffic in a phase shares one speed limit (`scope.rate_limit_rps`). Each check also has a maximum number of requests and stops when the time window closes. |
 | **Tool preflight** | `tools.py` | Before the run, checks that the outside programs (nmap, ZAP, garak, promptfoo, Schemathesis, mcp-scanner) are installed and prints a found/missing table. `--check` prints only the table. `--strict` refuses to run if any is missing. |
 | **Audit log** | `audit.py` | Writes every step and every approval answer to `audit.log`, one line per entry, so text from a target cannot fake a log line. |
@@ -209,12 +214,7 @@ lockout probe always need a person.
 
 If the config names no start URLs, APIs or AI surfaces, the phase is skipped.
 
-### Phase 4: Automation (`components/automation.py`)
-
-Not built yet. The agent logs that it skipped it and moves on. It is meant to
-hold repeatable checks for confirming that a fix worked.
-
-### Phase 5: Reporting (`components/reporting.py`)
+### Phase 4: Reporting (`components/reporting.py`)
 
 **Always runs**, even if an earlier phase failed or the run was stopped, so
 evidence is never lost. It writes `report.json` in the evidence folder:
@@ -223,7 +223,13 @@ evidence is never lost. It writes `report.json` in the evidence folder:
 - a taxonomy index that groups findings by standard risk lists: OWASP Top 10
   for LLM apps, OWASP Agentic Top 10, MITRE ATLAS, OWASP API Security Top 10
   (2023) and OWASP Top 10 (2025);
-- whether content scanning for secrets was on.
+- whether content scanning for secrets was on;
+- a comparison with the previous report (or `--baseline`): each finding has a
+  stable `fingerprint` and is marked `new` or `still_present`, and earlier
+  findings that are gone are listed as `fixed` (or `not_rechecked` when their
+  phase produced nothing this time);
+- the high-impact steps the config pre-approved and each time one ran
+  without a prompt.
 
 Everything in the report is redacted. Raw evidence files (scan XML, HAR files,
 tool reports) are kept next to it under `evidence/`, and `audit.log` holds the
@@ -448,7 +454,7 @@ What differs is **who decides the next step**.
 | **This tool: fixed pipeline** | The code, in a fixed order | Work that must stay predictable and bounded | — |
 | **Model + tools in a loop** (ReAct, tool calling) | The model, after each result | Open-ended tasks | Flexible, but can wander; that is the risk this tool avoids |
 | **Retrieval (RAG)** | Usually a model, after looking things up in documents | Answering questions from private or recent data | About knowledge, not actions; could be one part of a later phase (e.g. looking up known flaws for a software version) |
-| **Graph / state machine** (e.g. LangGraph) | Rules on the edges of a graph, sometimes a model | Workflows with branches, retries and pauses for a person | This tool is a straight line of five steps; a graph would add branching and resuming |
+| **Graph / state machine** (e.g. LangGraph) | Rules on the edges of a graph, sometimes a model | Workflows with branches, retries and pauses for a person | This tool is a straight line of four steps; a graph would add branching and resuming |
 | **Multi-agent** | A planner agent hands work to specialist agents | Large tasks that split well | Here the phases are modules in one program, not agents that negotiate |
 
 These designs are often combined. This tool's shape comes from its job:

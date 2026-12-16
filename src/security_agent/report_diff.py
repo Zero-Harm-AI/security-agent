@@ -1,0 +1,132 @@
+"""Compare a run's findings with an earlier ``report.json``.
+
+Teams that run the agent on a schedule want to hear only about what changed.
+Each finding gets a stable fingerprint, and the reporting phase marks every
+finding as ``new`` or ``still_present`` and lists the earlier findings that
+are gone.
+
+The fingerprint is a hash of the finding's phase, target and title, after the
+redaction that ``report.json`` applies, with run-to-run counts taken out of the
+title ("3 of 12 response(s) failed" and "5 URL(s)" become "# of # response(s)
+failed" and "# URL(s)"). Port numbers, rule IDs and names are kept, so two
+different open ports stay two findings.
+
+An earlier finding is only called ``fixed`` when its phase produced findings in
+this run. If the phase produced nothing (a tool was missing, the step was not
+approved, the phase was not configured), the finding is listed under
+``not_rechecked`` instead, because nobody looked again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+#: Confidence levels in decreasing order of weight, for ``--fail-on-new``.
+LEVELS = ("confirmed", "lead", "inconclusive")
+
+_COUNT_PATTERNS = (
+    # "3 of 12", "0 of 4"
+    (re.compile(r"\b\d+ of \d+\b"), "# of #"),
+    # "5 URL(s)", "2 open port(s)", "4 request target(s)", "3 time(s)"
+    (re.compile(r"\b\d+((?: [\w-]+){1,3}\(\w+\))"), r"#\1"),
+    # "used 120 requests", "in 4.2s"
+    (re.compile(r"\b\d+(?:\.\d+)?s\b"), "#s"),
+)
+
+
+def normalize_title(title: str) -> str:
+    for pattern, repl in _COUNT_PATTERNS:
+        title = pattern.sub(repl, title)
+    return " ".join(title.split())
+
+
+def fingerprint(record: dict[str, Any]) -> str:
+    """Stable ID for a (redacted) finding record."""
+    key = "\x1f".join((
+        str(record.get("phase", "")),
+        str(record.get("target", "")),
+        normalize_title(str(record.get("title", ""))),
+    ))
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
+def _ref(record: dict[str, Any]) -> dict[str, Any]:
+    return {k: record.get(k) for k in ("fingerprint", "phase", "target", "title", "confidence")}
+
+
+def load_baseline(path: Path) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Findings records of an earlier report, or ``(None, problem)``."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, "not found"
+    except (OSError, ValueError) as exc:
+        return None, f"could not be read: {exc}"
+    findings = data.get("findings") if isinstance(data, dict) else None
+    if not isinstance(findings, dict):
+        return None, "is not a security-agent report (no findings)"
+    records: list[dict[str, Any]] = []
+    for group in findings.values():
+        if isinstance(group, list):
+            records.extend(r for r in group if isinstance(r, dict))
+    for r in records:
+        r.setdefault("fingerprint", fingerprint(r))
+    return records, None
+
+
+def compare(
+    current: Iterable[dict[str, Any]],
+    baseline: list[dict[str, Any]] | None,
+    *,
+    baseline_path: Path | None,
+    problem: str | None = None,
+) -> dict[str, Any]:
+    """Mark each current record's ``status`` and return the comparison section.
+
+    Records must already carry a ``fingerprint``. With no baseline, records
+    get no ``status`` and the section says why.
+    """
+    current = list(current)
+    section: dict[str, Any] = {"baseline": str(baseline_path) if baseline_path else None}
+    if baseline is None:
+        section["compared"] = False
+        section["reason"] = problem or "no earlier report"
+        return section
+    before = {r["fingerprint"]: r for r in baseline}
+    now = {r["fingerprint"] for r in current}
+    phases_now = {r.get("phase") for r in current}
+    new, still = [], 0
+    for r in current:
+        if r["fingerprint"] in before:
+            r["status"] = "still_present"
+            still += 1
+        else:
+            r["status"] = "new"
+            new.append(_ref(r))
+    fixed, not_rechecked = [], []
+    for fp, r in before.items():
+        if fp in now:
+            continue
+        (fixed if r.get("phase") in phases_now else not_rechecked).append(_ref(r))
+    section.update({
+        "compared": True,
+        "counts": {"new": len(new), "still_present": still, "fixed": len(fixed),
+                   "not_rechecked": len(not_rechecked)},
+        "new": new,
+        "fixed": fixed,
+        "not_rechecked": not_rechecked,
+    })
+    return section
+
+
+def new_at_or_above(comparison: dict[str, Any] | None, level: str) -> list[dict[str, Any]]:
+    """New findings whose confidence is ``level`` or weightier."""
+    if not comparison or not comparison.get("compared"):
+        return []
+    allowed = set(LEVELS[: LEVELS.index(level) + 1])
+    return [r for r in comparison.get("new", []) if r.get("confidence") in allowed]

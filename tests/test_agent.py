@@ -24,7 +24,7 @@ def test_preflight_passes_for_valid_config(tmp_path):
 
 def test_all_phases_are_wired(tmp_path):
     phases = {c.phase for c in _agent(tmp_path).components}
-    assert phases == {"discovery", "infrastructure", "webapp", "automation", "reporting"}
+    assert phases == {"discovery", "infrastructure", "webapp", "reporting"}
 
 
 def test_run_completes_and_writes_report(tmp_path, monkeypatch):

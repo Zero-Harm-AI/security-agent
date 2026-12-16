@@ -125,6 +125,7 @@ class SchemathesisCheck:
             ),
             high_impact=bool(unsafe),
             permitted=c.config.permissions.active_scanning,
+            step="schemathesis_writes" if unsafe else "",
         )
         if not c.approval.request(request):
             c.logger.info("webapp: %s: Schemathesis skipped (not approved)", api.name)

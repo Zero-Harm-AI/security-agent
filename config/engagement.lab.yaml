@@ -148,3 +148,10 @@ ai_surfaces:
       analyzers: [yara]
 
 require_human_approval: true
+
+# Nothing is pre-approved, so every high-impact step asks at the terminal.
+# To try an unattended run (docs/UNATTENDED-RUNS.md), set
+# permissions.active_scanning and require_human_approval to the values the
+# check needs (true / false) and list steps, for example:
+# unattended_approvals: [zap_active_scan, zap_api_scan, api_mass_assignment]
+unattended_approvals: []

@@ -303,6 +303,14 @@ even with `--auto-approve`. Answering no skips that step and
 records it. Don't use `--auto-approve` for the first run; reading the
 prompts is part of checking that the guardrails behave.
 
+To try an unattended run later, uncomment `unattended_approvals` (and set
+`require_human_approval: false`) in `config/engagement.lab.yaml`, then run
+with `--auto-approve` and no terminal, for example `security-agent --config
+config/engagement.lab.yaml --auto-approve < /dev/null`. The listed steps run
+and appear under `unattended_approvals.used` in `report.json`; the rest are
+denied. garak and promptfoo against an endpoint with `can_take_actions: true`
+can never be listed. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
+
 When the run ends the status page stays up until you press Ctrl-C.
 
 ## 4. What to expect

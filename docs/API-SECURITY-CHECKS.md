@@ -53,6 +53,14 @@ Per API, in this order:
 4. **Schemathesis.** Like the read-only checks with GET only; high impact if
    `methods` lists anything that can change data.
 5. **ZAP API scan.** High impact: it sends attack payloads.
+
+Each high-impact step has a stable ID that an engagement can list in
+`unattended_approvals` to let it run without a prompt (still only with
+`active_scanning`, in-scope hosts and inside the time window, and every use is
+in the report): `api_function_level_writes` (2), `api_mass_assignment` (3),
+`schemathesis_writes` (4), `zap_api_scan` (5), `api_password_guessing` and
+`api_lockout_probe` (login attacks). See
+[`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 6. **Password guessing**, then the **lockout probe**. Both high impact, and
    last, because they can lock accounts the earlier checks use.
 

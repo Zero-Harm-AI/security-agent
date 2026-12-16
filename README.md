@@ -11,7 +11,10 @@ mcp-scanner against MCP servers) when the engagement lists them. It can also
 run an active web scan (ZAP's injection and XSS rules) and API security
 checks (authentication and authorization flaws from the OWASP API Security
 Top 10, Schemathesis and a ZAP API scan), with every request held to the scope,
-pinned addresses and rate limit. The automation phase is still to do.
+pinned addresses and rate limit. Reporting compares each run with the
+previous one. The agent does not schedule itself: whoever deploys it sets up
+cron, CI or similar, using the pre-approved step list, exit codes and report
+comparison described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
 
 ## Layout
 
@@ -26,6 +29,7 @@ security-agent/
 │   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
 │   ├── WEBAPP-ACTIVE-SCAN.md             # ZAP active scan (injection, XSS) behind the scoped proxy
 │   ├── API-SECURITY-CHECKS.md            # API auth/authz checks, Schemathesis, ZAP API scan
+│   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, report comparison, exit codes
 │   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
 ├── config/
 │   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
@@ -37,6 +41,7 @@ security-agent/
 │   ├── approval.py              # Human-approval gate (interactive, fail-closed)
 │   ├── audit.py                 # Audit logging (console + evidence/audit.log)
 │   ├── evidence.py              # Evidence store + redacted report writer
+│   ├── report_diff.py           # Finding fingerprints; compare with the previous report
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
 │   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis on pinned in-scope origins
@@ -52,8 +57,7 @@ security-agent/
 │       ├── ai_llm.py            # C1: garak via a loopback relay
 │       ├── ai_promptfoo.py      # C2: promptfoo red team via the relay, cloud blocked
 │       ├── ai_mcp.py            # C3: MCP metadata fetch + mcp-scanner
-│       ├── automation.py        # Stub
-│       └── reporting.py         # Implemented: writes the report
+│       └── reporting.py         # Implemented: writes the report, compares with the last one
 └── tests/                       # Guardrail, discovery, evidence, and CLI tests
 ```
 
@@ -142,8 +146,12 @@ security-agent --config config/engagement.yaml --dry-run
 # Refuse to run if any tool a phase needs is missing:
 security-agent --config config/engagement.yaml --strict
 
-# Full run (discovery + reporting; stubbed phases are skipped):
+# Full run (phases with nothing configured are skipped):
 security-agent --config config/engagement.yaml
+
+# Unattended run for CI/cron: exit 3 if there are new confirmed findings
+# (compared with the previous report.json, or --baseline <report.json>):
+security-agent --config config/engagement.yaml --fail-on-new confirmed
 
 # Full run with a live status page in the browser:
 security-agent --config config/engagement.yaml --status-web --open-browser
@@ -243,14 +251,25 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   own spider is deliberately not used, because it would bypass the scope
   check, DNS pinning and rate limit; see "Why not ZAP's spider?" in
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
-- **automation** — still a stub; see below.
+- There is no automation phase. Scheduling and alerting are left to whoever
+  deploys the agent; see [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
+- **reporting** also compares the run with the previous `report.json` (kept as
+  `report.previous.json`) or `--baseline`: findings get a stable
+  `fingerprint` and a `new` / `still_present` status, and the `comparison`
+  section lists new, fixed and not-rechecked findings. `--fail-on-new <level>`
+  exits with code 3 when there are new findings at that confidence or above.
 
 Approval rules: actions within standing permissions pass (or prompt, if
 `require_human_approval: true`); actions beyond them always need approval;
-high-impact actions always need a human at the terminal. `--auto-approve`
+high-impact actions need a human at the terminal. `--auto-approve`
 covers the first two only, so use it only for a run you are supervising and
-have authorized. With no terminal to ask, the gate denies. Every decision is
-written to `<evidence_dir>/audit.log`.
+have authorized. With no terminal to ask, the gate denies. The exception is a
+high-impact step the engagement names in `unattended_approvals` (for example
+`[zap_active_scan, api_mass_assignment]`): it runs without a prompt, but only
+with its standing permission, in-scope targets and inside the time window.
+Each use is listed in `report.json`. LLM endpoints with `can_take_actions:
+true` can never be listed. See [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
+Every decision is written to `<evidence_dir>/audit.log`.
 
 ## Status
 
