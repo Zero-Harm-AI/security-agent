@@ -22,7 +22,7 @@ security-agent/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
 │   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
 │   ├── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
-│   ├── AI-SURFACE-CHECKS.md              # garak / MCP checks: config, guardrails
+│   ├── AI-SURFACE-CHECKS.md              # garak / promptfoo / MCP checks: config, guardrails
 │   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
 │   ├── WEBAPP-ACTIVE-SCAN.md             # ZAP active scan (injection, XSS) behind the scoped proxy
 │   ├── API-SECURITY-CHECKS.md            # API auth/authz checks, Schemathesis, ZAP API scan
@@ -50,6 +50,7 @@ security-agent/
 │       ├── api_auth.py          # API auth/authz checks: JWT, logout, BOLA, roles, mass assignment, logins
 │       ├── api_schemathesis.py  # Schemathesis fuzzing through the scoped proxy
 │       ├── ai_llm.py            # C1: garak via a loopback relay
+│       ├── ai_promptfoo.py      # C2: promptfoo red team via the relay, cloud blocked
 │       ├── ai_mcp.py            # C3: MCP metadata fetch + mcp-scanner
 │       ├── automation.py        # Stub
 │       └── reporting.py         # Implemented: writes the report
@@ -79,8 +80,10 @@ Linux. You do **not** need a Linux machine.
     anything.
   - **`garak`** and **`mcp-scanner`** (webapp phase, AI surface checks) are
     Python CLIs: `uv tool install --python 3.13 'garak==0.17.*'` and
-    `uv tool install --python 3.13 cisco-ai-mcp-scanner`. They are only checked for when the engagement lists
-    an LLM endpoint or an MCP server; see
+    `uv tool install --python 3.13 cisco-ai-mcp-scanner`. **`promptfoo`** (C2,
+    a second LLM prober) is a Node CLI: `brew install promptfoo`. They are only
+    checked for when an LLM endpoint's `probers` names them or the engagement
+    lists an MCP server; see
     [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md).
   - **OWASP ZAP** 2.12+ (webapp phase, passive web scan) needs Java 17+. On
     macOS, `brew install --cask zap` and set `webapp.zap_command` to
@@ -224,8 +227,8 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   request budget) and OWASP ZAP runs its passive rules over the recorded
   traffic without sending anything (see
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md)). Then the AI
-  surface checks listed under `ai_surfaces` (garak against LLM endpoints,
-  mcp-scanner against MCP servers; see
+  surface checks listed under `ai_surfaces` (garak and promptfoo against LLM
+  endpoints, mcp-scanner against MCP servers; see
   [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md)). Optionally, an
   active web scan: ZAP's injection and XSS rules attack the crawled pages
   through a loopback proxy that only reaches the pinned start-URL origins

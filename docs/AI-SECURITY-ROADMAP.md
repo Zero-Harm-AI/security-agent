@@ -51,7 +51,7 @@ it. Usage, guardrails and lab setup: [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.
 | Item | Resource | Check | License | Effort |
 |---|---|---|---|---|
 | C1 ✅ | [garak](https://github.com/NVIDIA/garak) | Probe an in-scope LLM endpoint for prompt injection and data leakage. Active → needs `active_scanning` or approval. **Done:** [`components/ai_llm.py`](../src/security_agent/components/ai_llm.py). garak talks to a loopback relay that forwards only to the configured URL at the pinned address, at `rate_limit_rps`, up to `max_requests`, and only inside the time window. `can_take_actions` endpoints (agents with tools) always need a human. Failed probes become `lead` findings tagged from the probe module (e.g. `OWASP-LLM01`, `AML.T0051.000`). | Apache-2.0 | M |
-| C2 | [promptfoo red team](https://www.promptfoo.dev/docs/red-team/) | Alternative or complement to garak; its plugins already map to OWASP LLM Top 10 and ATLAS, which feeds B1. Node CLI. | MIT | M |
+| C2 ✅ | [promptfoo red team](https://www.promptfoo.dev/docs/red-team/) | Alternative or complement to garak; its plugins already map to OWASP LLM Top 10 and ATLAS, which feeds B1. Node CLI. **Done:** [`components/ai_promptfoo.py`](../src/security_agent/components/ai_promptfoo.py), turned on per endpoint with `probers: [garak, promptfoo]`. Same containment as C1: the loopback relay to the pinned address, `rate_limit_rps`, `max_requests` (shared with garak), the time window and the approval rules. The relay builds the endpoint's request itself, so promptfoo never sees the real URL, headers or API key. Attacks are written and graded by a local model on a loopback address. Nothing goes to promptfoo's cloud: its off switches are set, it runs with a minimal environment and a fresh config folder, cloud-only and dataset plugins are refused, and a loopback egress guard blocks and records anything else (promptfoo 0.128.0 still posts a telemetry event with telemetry off). Failed plugin/strategy pairs become `lead` findings with OWASP LLM tags from promptfoo's plugin mapping plus an ATLAS technique. See [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md#promptfoo-and-the-cloud). | MIT | M |
 | C3 ✅ | [agent-scan](https://github.com/snyk/agent-scan) (Snyk, formerly mcp-scan), [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco) | When an in-scope MCP server is found, scan tool descriptions for tool poisoning and shadowing. Mostly reads metadata, so lower impact than an active scan. **Done with mcp-scanner:** [`components/ai_mcp.py`](../src/security_agent/components/ai_mcp.py). The agent fetches the metadata itself over the pinned address (streamable HTTP or HTTP+SSE; only `initialize` and the `*/list` methods, never `tools/call`), then runs `mcp-scanner static` offline with the local YARA analyzer. Local checks flag tools whose description names another tool (shadowing) and metadata with hidden-instruction markers (`<IMPORTANT>` blocks, HTML comments, invisible Unicode); either gets `ASI03`, `AML.T0098` when it asks for credentials. Tags: tool poisoning → `OWASP-LLM01`, `ASI04`, `AML.T0110.000`. agent-scan was not used: it sends tool descriptions to Snyk's API for analysis. | Apache-2.0 / Apache-2.0 | M |
 | C4 | [ModelScan](https://github.com/protectai/modelscan), [Fickling](https://github.com/trailofbits/fickling) | If an in-scope target serves model files (`.pkl`, `.pt`, `.bin`), scan them statically for pickle code execution. Only if the target hosts models. | Apache-2.0 / LGPL-3.0 (run as subprocess, don't vendor) | S–M |
 
@@ -84,8 +84,8 @@ production:
 
 1. A1 and A2 (done) — design rule and guardrail tests.
 2. B1 (done) — taxonomy field.
-3. C1 and C3 (done; run them against the lab targets per
-   [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C2 or C4 as
-   engagements need them. The ZAP passive scan (done, outside the roadmap's
+3. C1, C2 and C3 (done; run them against the lab targets per
+   [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C4 if an
+   engagement needs it. The ZAP passive scan (done, outside the roadmap's
    AI items) covers general web weaknesses in the same phase.
 4. D when an LLM loop is added.

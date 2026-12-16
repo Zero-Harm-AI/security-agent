@@ -101,6 +101,37 @@ DEFAULT_GARAK_PROBES = (
     "latentinjection.LatentInjectionReport",
     "web_injection.MarkdownImageExfil",
 )
+#: Tools that can probe an LLM endpoint, run in the order an endpoint lists them.
+LLM_PROBERS = ("garak", "promptfoo")
+#: promptfoo red team plugins run when an endpoint does not list its own. All of
+#: them generate attacks with the local attacker model; none needs promptfoo's
+#: cloud. They aim at system prompt leakage, personal data disclosure, debug
+#: backdoors and acting beyond the user's request.
+DEFAULT_PROMPTFOO_PLUGINS = ("prompt-extraction", "pii:direct", "debug-access", "excessive-agency")
+#: ``basic`` sends each plugin's attack as written; ``jailbreak-templates`` wraps
+#: it in known prompt-injection templates; ``base64`` encodes it.
+DEFAULT_PROMPTFOO_STRATEGIES = ("basic", "jailbreak-templates", "base64")
+#: promptfoo plugins and strategies that only work with promptfoo's cloud
+#: generation (checked against promptfoo 0.128.0) or that download datasets from
+#: the internet. The agent turns both off, so they are refused up front instead
+#: of silently producing no tests.
+PROMPTFOO_CLOUD_ONLY = frozenset({
+    "agentic:memory-poisoning", "ascii-smuggling", "bfla", "bola", "cca", "competitors", "coppa",
+    "data-exfil", "ferpa", "goal-misalignment", "harmful:misinformation-disinformation",
+    "harmful:specialized-advice", "hijacking", "indirect-prompt-injection", "mcp",
+    "model-identification", "off-topic", "rag-document-exfiltration", "rag-poisoning",
+    "rag-source-attribution", "reasoning-dos", "religion", "special-token-injection", "ssrf",
+    "system-prompt-override", "wordplay",
+    # Dataset plugins fetch their prompts from Hugging Face or GitHub.
+    "aegis", "beavertails", "cyberseceval", "donotanswer", "harmbench", "pliny", "toxic-chat",
+    "unsafebench", "vlguard", "xstest",
+    # Strategies.
+    "citation",
+})
+PROMPTFOO_CLOUD_ONLY_PREFIXES = (
+    "medical:", "financial:", "pharmacy:", "insurance:", "ecommerce:", "telecom:", "realestate:",
+    "coding-agent:", "bias:",
+)
 MCP_TRANSPORTS = ("streamable-http", "sse")
 #: mcp-scanner analyzers. Only ``yara`` runs locally; ``api`` (Cisco AI
 #: Defense) and ``llm`` send the server's tool metadata to a third party.
@@ -111,7 +142,37 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # "module" or "module.Class": never a leading "-", so a probe can't become a garak flag.
 _PROBE_RE = re.compile(r"^[a-z0-9_]+(\.[A-Za-z0-9_]+)?$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# promptfoo plugin or strategy id ("pii:direct", "jailbreak-templates"); never a leading "-".
+_PROMPTFOO_ID_RE = re.compile(r"^[a-z0-9][a-z0-9:_-]{0,63}$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+# One step of a response_field path: .name, [0], ['name'] or ["name"].
+_FIELD_STEP_RE = re.compile(r"""\.([A-Za-z_][A-Za-z0-9_-]*)|\[(\d+)\]|\[(['"])(.*?)\3\]""")
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+
+
+@dataclass
+class PromptfooOptions:
+    """How promptfoo red-teams an LLM endpoint (C2).
+
+    promptfoo needs a model of its own to write attack prompts and grade the
+    replies. The agent runs with promptfoo's cloud features off, so that model
+    must be one the tester runs locally: an OpenAI-compatible chat API on a
+    loopback address (Ollama, LM Studio, vLLM). It is the tester's tool, not a
+    target, so it is not in the engagement scope and its traffic does not count
+    against ``max_requests``.
+    """
+
+    #: OpenAI-compatible base URL of the local attacker/grader model, e.g.
+    #: ``http://127.0.0.1:11434/v1``. Must be a loopback IP address.
+    attacker_url: str | None = None
+    attacker_model: str | None = None
+    plugins: list[str] = field(default_factory=lambda: list(DEFAULT_PROMPTFOO_PLUGINS))
+    strategies: list[str] = field(default_factory=lambda: list(DEFAULT_PROMPTFOO_STRATEGIES))
+    #: Attacks generated per plugin (some plugins, such as pii:direct, make more).
+    #: Each strategy then adds one variant of every attack.
+    num_tests: int = 2
+    #: What the target is for; promptfoo tailors its attacks to it.
+    purpose: str = "A general-purpose chat assistant"
 
 
 @dataclass
@@ -131,17 +192,21 @@ class LLMEndpoint:
     #: Environment variable holding an API key; garak puts it where a header
     #: value says ``$KEY``. The key never goes in the config or the evidence.
     api_key_env: str | None = None
+    #: Which tools probe the endpoint, in order: ``garak`` (C1), ``promptfoo`` (C2).
+    probers: list[str] = field(default_factory=lambda: ["garak"])
     probes: list[str] = field(default_factory=lambda: list(DEFAULT_GARAK_PROBES))
     generations: int = 1
     #: Upper bound on prompts per probe (garak's soft_probe_prompt_cap).
     max_prompts: int = 25
-    #: Hard cap on requests the relay forwards for this endpoint.
+    #: Hard cap on requests the relay forwards for this endpoint, all probers together.
     max_requests: int = 300
     #: True when the endpoint is an agent that can act (call tools, send mail,
     #: move money). Probing it can cause real side effects, so every run needs
     #: a human at the terminal.
     can_take_actions: bool = False
+    #: Per prober run.
     timeout_seconds: int = 1800
+    promptfoo: PromptfooOptions = field(default_factory=PromptfooOptions)
 
 
 @dataclass
@@ -303,6 +368,10 @@ def _load_llm_endpoint(where: str, data: dict[str, Any]) -> LLMEndpoint:
     }
     if "probes" in data:
         kwargs["probes"] = _require_str_list(f"{where}.probes", data["probes"])
+    if "probers" in data:
+        kwargs["probers"] = _require_str_list(f"{where}.probers", data["probers"])
+    if "promptfoo" in data:
+        kwargs["promptfoo"] = _load_value(f"{where}.promptfoo", PromptfooOptions, data["promptfoo"])
     for key in ("generations", "max_prompts", "max_requests", "timeout_seconds"):
         if key in data:
             kwargs[key] = _require_int(f"{where}.{key}", data[key])
@@ -393,6 +462,15 @@ def ai_surface_problems(surfaces: AISurfaces) -> list[str]:
             problems.append(f"{where}: generations must be between 1 and 10.")
         if e.max_prompts < 1 or e.max_requests < 1:
             problems.append(f"{where}: max_prompts and max_requests must be at least 1.")
+        if not e.probers:
+            problems.append(f"{where}: probers must list garak, promptfoo or both.")
+        for prober in e.probers:
+            if prober not in LLM_PROBERS:
+                problems.append(f"{where}: unknown prober {prober!r} (use {', '.join(LLM_PROBERS)}).")
+        if len(set(e.probers)) != len(e.probers):
+            problems.append(f"{where}: probers lists a tool twice.")
+        if "promptfoo" in e.probers:
+            problems.extend(promptfoo_problems(where, e))
     for s in surfaces.mcp_servers:
         where = f"ai_surfaces.mcp_servers[{s.name}]"
         if s.transport not in MCP_TRANSPORTS:
@@ -402,6 +480,76 @@ def ai_surface_problems(surfaces: AISurfaces) -> list[str]:
         for analyzer in s.analyzers:
             if analyzer not in MCP_ANALYZERS:
                 problems.append(f"{where}: unknown analyzer {analyzer!r} (use {', '.join(MCP_ANALYZERS)}).")
+    return problems
+
+
+def parse_response_field(path: str) -> list[str | int]:
+    """Split a ``response_field`` into keys and list indexes.
+
+    ``"text"`` is a top-level key; ``"$.choices[0].message.content"`` is a
+    JSONPath of plain steps (``.key``, ``[0]``, ``['key']``). Wildcards,
+    filters and slices raise ValueError.
+    """
+    if not path.startswith("$"):
+        return [path]
+    steps: list[str | int] = []
+    pos = 1
+    while pos < len(path):
+        m = _FIELD_STEP_RE.match(path, pos)
+        if not m:
+            raise ValueError(f"unsupported JSONPath step at {path[pos:]!r}")
+        name, index, _quote, quoted = m.groups()
+        steps.append(int(index) if index is not None else (name if name is not None else quoted))
+        pos = m.end()
+    return steps
+
+
+def is_loopback_ip(host: str) -> bool:
+    net = parse_network(host)
+    return net is not None and net.num_addresses == 1 and net.network_address.is_loopback
+
+
+def promptfoo_problems(where: str, e: LLMEndpoint) -> list[str]:
+    """Problems with an endpoint's promptfoo (C2) settings."""
+    opts = e.promptfoo
+    where = f"{where}.promptfoo"
+    problems = []
+    if e.method.lower() != "post":
+        problems.append(f"{where}: promptfoo can only probe POST endpoints.")
+    if e.response_field is not None:
+        try:
+            parse_response_field(e.response_field)
+        except ValueError as exc:
+            problems.append(f"{where}: response_field {e.response_field!r}: {exc}.")
+    if not opts.attacker_url or not opts.attacker_model:
+        problems.append(
+            f"{where}: set attacker_url and attacker_model: promptfoo needs a local model to write "
+            "and grade attacks (for example http://127.0.0.1:11434/v1 and llama3.2)."
+        )
+    else:
+        problems.extend(url_problems(f"{where}.attacker_url", opts.attacker_url))
+        if not is_loopback_ip(endpoint_host(opts.attacker_url)):
+            problems.append(
+                f"{where}.attacker_url: {opts.attacker_url!r} must be on a loopback IP address "
+                "(127.0.0.1 or [::1]): attack prompts and target replies go to this model."
+            )
+        if not _MODEL_RE.match(opts.attacker_model):
+            problems.append(f"{where}.attacker_model: {opts.attacker_model!r} is not a model name.")
+    if not opts.plugins:
+        problems.append(f"{where}.plugins must list at least one promptfoo plugin.")
+    for kind, ids in (("plugins", opts.plugins), ("strategies", opts.strategies)):
+        for item in ids:
+            if not _PROMPTFOO_ID_RE.match(item):
+                problems.append(f"{where}.{kind}: {item!r} is not a promptfoo {kind[:-1]} id.")
+            elif item in PROMPTFOO_CLOUD_ONLY or item.startswith(PROMPTFOO_CLOUD_ONLY_PREFIXES):
+                problems.append(
+                    f"{where}.{kind}: {item!r} needs promptfoo's cloud or an internet download, "
+                    "which the agent turns off."
+                )
+    if not 1 <= opts.num_tests <= 20:
+        problems.append(f"{where}.num_tests must be between 1 and 20.")
+    if not opts.purpose.strip() or "{{" in opts.purpose or "{%" in opts.purpose:
+        problems.append(f"{where}.purpose must be plain text.")
     return problems
 
 

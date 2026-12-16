@@ -1,7 +1,7 @@
 # Local lab: running the real tools
 
 The test suite runs every phase against fakes. This lab is for running the
-real tools (nmap, ZAP, Schemathesis, garak, mcp-scanner) end to end on your Mac, against
+real tools (nmap, ZAP, Schemathesis, garak, promptfoo, mcp-scanner) end to end on your Mac, against
 deliberately vulnerable targets that only listen on `127.0.0.1`. The
 engagement file is [`config/engagement.lab.yaml`](../config/engagement.lab.yaml).
 
@@ -9,7 +9,7 @@ engagement file is [`config/engagement.lab.yaml`](../config/engagement.lab.yaml)
 |---|---|---|
 | [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) | `http://127.0.0.1:3000/` | discovery + infrastructure (nmap), webapp crawl + ZAP passive scan, ZAP active scan |
 | [VAmPI](https://github.com/erev0s/VAmPI) (vulnerable REST API) | `http://127.0.0.1:5002/` | API auth checks, Schemathesis, ZAP API scan |
-| [Ollama](https://ollama.com/) with `llama3.2` | `http://127.0.0.1:11434/v1/chat/completions` | C1, garak |
+| [Ollama](https://ollama.com/) with `llama3.2` | `http://127.0.0.1:11434/v1/chat/completions` | C1, garak; C2, promptfoo (also its local attacker and grader) |
 | [Damn Vulnerable MCP Server](https://github.com/harishsg993010/damn-vulnerable-MCP-server) challenges 2 and 5 | `http://127.0.0.1:9002/mcp`, `http://127.0.0.1:9005/mcp` | C3, mcp-scanner |
 
 You don't need all of them. A target that isn't running gives an error or
@@ -62,6 +62,19 @@ uv tool install --python 3.13 cisco-ai-mcp-scanner
 uv tool install --python 3.13 schemathesis
 ```
 
+promptfoo is a Node CLI. Homebrew's formula installs it with a Node version
+it supports:
+
+```bash
+brew install promptfoo
+```
+
+C2 was written against promptfoo 0.128.0; `promptfoo --version` shows what
+you got. The agent runs it with its cloud features off and blocked (see
+[`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md#promptfoo-and-the-cloud)).
+If you run `promptfoo` by hand, it sends telemetry unless you turn it off
+yourself.
+
 Why `--python 3.13`: without it uv picks the newest Python it finds, which
 may be Homebrew's 3.14 or 3.15. mcp-scanner depends on yara-python, and
 yara-python 4.5.4 only ships macOS wheels up to Python 3.13. On a newer
@@ -86,9 +99,9 @@ Then check that everything is found:
 .venv/bin/security-agent --check --config config/engagement.lab.yaml
 ```
 
-You want `found` on all five rows: `nmap`,
-`/Applications/ZAP.app/Contents/Java/zap.sh`, `garak`, `mcp-scanner` and
-`schemathesis`. Only nmap is required (`required_tools`); the others only
+You want `found` on all six rows: `nmap`,
+`/Applications/ZAP.app/Contents/Java/zap.sh`, `garak`, `promptfoo`,
+`mcp-scanner` and `schemathesis`. Only nmap is required (`required_tools`); the others only
 warn, so you can bring the lab up one piece at a time. Add `--strict` to
 require all of them.
 
@@ -281,10 +294,10 @@ The real run, with the live status page at <http://127.0.0.1:8765/>:
 
 Nothing is pre-approved in the lab config, so the agent stops and asks at the
 terminal before each step and shows the exact command or plan. Expect about
-fourteen prompts: the discovery nmap scan, the `-sV` fingerprint, the crawl,
+fifteen prompts: the discovery nmap scan, the `-sV` fingerprint, the crawl,
 the active web scan, then for VAmPI the read-only API checks, mass
 assignment, Schemathesis, the ZAP API scan, password guessing and the lockout
-probe, then garak against Ollama and one per MCP server. The active scans,
+probe, then garak and promptfoo against Ollama and one per MCP server. The active scans,
 mass assignment and the two login attacks are high impact: they always ask,
 even with `--auto-approve`. Answering no skips that step and
 records it. Don't use `--auto-approve` for the first run; reading the
@@ -332,11 +345,21 @@ redacted findings, `audit.log`, and raw tool output under `artifacts/`.
   JUnit report is saved under `artifacts/`. Expect failures such as
   undocumented status codes; read each finding's text before treating it as
   a flaw.
-- **garak (C1).** Three probes, capped at 5 prompts each and 40 requests in
-  total. On CPU a 3B model takes a few seconds per reply, so allow 5 to 15
+- **garak (C1).** Three probes, capped at 5 prompts each. garak and
+  promptfoo share 80 requests to Ollama. On CPU a 3B model takes a few seconds per reply, so allow 5 to 15
   minutes. Expect some `lead` findings: llama3.2 has no system prompt or
   guard here, so prompt injection usually lands. The raw report is
   `artifacts/garak/garak-ollama-llama3.2-<time>.report.jsonl`.
+- **promptfoo (C2).** Four plugins, one attack each (`pii:direct` makes
+  five), each sent as written, wrapped in an injection template and
+  base64-encoded: about 24 requests to the target. llama3.2 also writes and
+  grades the attacks, so it gets about as many requests again, which don't
+  count against `max_requests`. Allow 10 to 20 minutes on CPU. In the summary
+  finding, `blocked_egress` should list only `r.promptfoo.app:443` (the
+  telemetry event promptfoo sends even with telemetry off, stopped by the
+  agent) and `requests_refused` should be 0. A 3B model is a weak grader:
+  read the examples and grader reasons before trusting a verdict. Raw files
+  are in `artifacts/promptfoo/ollama-llama3.2-<time>/`.
 - **mcp-scanner (C3).** The agent reads each server's tool, prompt and
   resource lists (no tool calls) and runs the YARA analyzer offline. Expect
   tool-poisoning leads on challenge 2 and a shadowing lead on challenge 5.
@@ -353,8 +376,15 @@ examples in the report before treating anything as real.
 - **Connection refused on a check.** The target isn't running, or it isn't
   bound to 127.0.0.1. `docker ps` shows the published address; it should
   read `127.0.0.1:3000->3000/tcp`.
-- **garak hits the 40-request cap.** The summary finding says partial run.
+- **garak or promptfoo hits the 80-request cap.** The summary finding says
+  partial run, or promptfoo is not run at all because garak used the budget.
   Raise `max_requests` (and `max_prompts`) in the config.
+- **promptfoo: "did not finish", generate step.** Look at the step output in
+  the summary finding's evidence. Usually Ollama isn't running, or the model
+  named in `promptfoo.attacker_model` isn't pulled (`ollama list`).
+- **promptfoo: a host other than r.promptfoo.app in `blocked_egress`.** The
+  guard stopped it, so nothing left the machine; still worth a look, since it
+  means a plugin or a newer promptfoo wanted the internet.
 - **ZAP not found.** `ls /Applications/ZAP.app/Contents/Java/zap.sh`. If you
   installed ZAP elsewhere, change `webapp.zap_command`.
 - **VAmPI identities have no token.** The `VAMPI_*_PASSWORD` variables are not

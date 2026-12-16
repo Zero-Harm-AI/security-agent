@@ -1,4 +1,4 @@
-# AI surface checks (roadmap C1 and C3)
+# AI surface checks (roadmap C1, C2 and C3)
 
 The webapp phase can test two kinds of AI surface that an engagement names
 explicitly under `ai_surfaces` in the engagement config:
@@ -6,6 +6,7 @@ explicitly under `ai_surfaces` in the engagement config:
 | Check | Tool | What it does | Impact |
 |---|---|---|---|
 | C1 | [garak](https://github.com/NVIDIA/garak) (Apache-2.0) | Sends prompt-injection and data-exfiltration probes to an LLM endpoint and scores the replies. | Active. Runs when `active_scanning` is permitted or a human approves. An endpoint with `can_take_actions: true` always needs a human. |
+| C2 | [promptfoo](https://www.promptfoo.dev/docs/red-team/) red team (MIT) | Second LLM prober. Generates attacks from plugins (system prompt extraction, personal data, debug access, excessive agency) and strategies (prompt-injection templates, encodings) with a local model, sends them to the endpoint and has the local model grade the replies. | Same as C1. Turned on per endpoint with `probers: [garak, promptfoo]`. |
 | C3 | [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco, Apache-2.0) | Reads an MCP server's tool and prompt metadata and scans it for tool poisoning, prompt injection and exfiltration patterns. Also flags tools whose description names another tool (shadowing), and metadata with hidden-instruction markers such as `<IMPORTANT>` blocks. | A metadata read (`initialize`, `tools/list`, `prompts/list`, `resources/list`). The client refuses every other method, so it never calls a tool. |
 
 The webapp phase also runs a passive web scan (crawl + ZAP) when
@@ -20,33 +21,77 @@ neither configured, the phase is skipped.
   Endpoints come only from the config; nothing a target returns adds one.
 - **DNS pinning.** A domain is resolved once (`ScopeGuard.pin`) and every
   address is checked. The agent connects to those literal addresses, with the
-  real `Host` header and TLS name. garak never sees the endpoint: it talks to a
-  relay the agent runs on `127.0.0.1`, which forwards only to the configured
-  URL at the pinned address. mcp-scanner runs in its offline `static` mode on
+  real `Host` header and TLS name. garak and promptfoo never see the endpoint:
+  they talk to a relay the agent runs on `127.0.0.1`, which forwards only to
+  the configured URL at the pinned address. For promptfoo the relay also
+  builds the request itself: promptfoo posts `{"prompt": ...}` and gets
+  `{"output": ...}` back, so it never sees the endpoint's request format,
+  headers or API key. mcp-scanner runs in its offline `static` mode on
   metadata the agent fetched, so it makes no connections at all.
 - **Rate limit.** Every request (relay and MCP client) waits on one limiter for
-  the phase, set by `scope.rate_limit_rps`. garak has no such limit of its own.
+  the phase, set by `scope.rate_limit_rps`. Neither garak nor promptfoo has
+  such a limit of its own; the agent runs promptfoo with `-j 1`.
 - **Budget and time window.** The relay forwards at most `max_requests` per
-  endpoint and stops once the engagement's time window closes. It answers the
-  rest with HTTP 418, which garak is configured to skip, and the summary
-  finding is marked a partial run.
-- **Approval.** Both checks go through the `ApprovalGate`, which logs each
+  endpoint, garak and promptfoo together (the second prober gets what the
+  first left), and stops once the engagement's time window closes. It answers
+  the rest with HTTP 418, which garak is configured to skip and promptfoo
+  records as an error without retrying, and the summary finding is marked a
+  partial run.
+- **Approval.** Every check goes through the `ApprovalGate`, which logs each
   decision. The approval text names the probes, the pinned addresses and the
   request budget, and says when an mcp-scanner analyzer would send metadata to
   a third party.
 - **Untrusted content.** Model replies and MCP descriptions are target content.
   Findings quote a few, truncated; titles drop control characters. Nothing in
   them selects an action.
-- **Evidence.** garak's report and hit log, the fetched MCP metadata and the
-  scanner output are saved under `<evidence_dir>/artifacts/` verbatim, like
+- **Evidence.** garak's report and hit log, promptfoo's config, generated
+  tests and `results.json`, the fetched MCP metadata and the scanner output are saved under `<evidence_dir>/artifacts/` verbatim, like
   nmap XML. Findings go through the redacting `EvidenceStore`. API keys are
   read from environment variables (`api_key_env`, `bearer_token_env`) and are
   never written to the config, the evidence, or the audit log.
 
-If garak or mcp-scanner is not installed, the check records an `inconclusive`
-finding. For C3 the metadata is still fetched and saved, and the local
-shadowing and hidden-instruction checks still run. The startup tool table lists `garak` and `mcp-scanner` only
-when the engagement configures an LLM endpoint or an MCP server.
+If garak, promptfoo or mcp-scanner is not installed, the check records an
+`inconclusive` finding and the other probers still run. For C3 the metadata is still fetched and saved, and the local
+shadowing and hidden-instruction checks still run. The startup tool table lists `garak`, `promptfoo` and `mcp-scanner` only
+when an endpoint's `probers` names them or an MCP server is configured.
+
+## promptfoo and the cloud
+
+promptfoo can write attacks and grade replies on its own servers, sends
+telemetry, and can share results. None of that may happen during an
+engagement: attack prompts and target replies are engagement data. The agent
+enforces it in four layers (`components/ai_promptfoo.py`):
+
+1. **Off switches.** `PROMPTFOO_DISABLE_TELEMETRY`,
+   `PROMPTFOO_DISABLE_REMOTE_GENERATION`,
+   `PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION`, `PROMPTFOO_DISABLE_SHARING`,
+   `PROMPTFOO_DISABLE_UPDATE` and `PROMPTFOO_DISABLE_REDTEAM_MODERATION`, plus
+   `--no-share` and `--no-write` on `promptfoo eval`.
+2. **Local models only.** The attacker and the grader are both the model at
+   `promptfoo.attacker_url`, which must be a loopback IP. promptfoo runs with
+   a minimal environment: none of your shell's API keys (OpenAI, Anthropic,
+   `PROMPTFOO_API_KEY`, ...), and `HOME` and `PROMPTFOO_CONFIG_DIR` in a fresh
+   folder under the evidence directory, so a `promptfoo auth login` session or
+   a Codex login can't switch cloud features back on.
+3. **Egress guard.** `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`
+   point at a guard on `127.0.0.1` that answers every request with 403; only
+   `127.0.0.1` and `::1` bypass it. The summary finding lists each blocked
+   host under `blocked_egress`. This layer is needed: promptfoo 0.128.0
+   still posts a "telemetry disabled" event to `r.promptfoo.app` when
+   telemetry is off, and the guard stops it (expect
+   `r.promptfoo.app:443` in `blocked_egress` on every run).
+4. **No cloud-only plugins.** Plugins and strategies that need promptfoo's
+   servers (`hijacking`, `indirect-prompt-injection`, `ascii-smuggling`,
+   `citation`, ...) or download datasets from the internet (`pliny`,
+   `beavertails`, ...) are refused when the config is validated
+   (`PROMPTFOO_CLOUD_ONLY` in `config.py`).
+
+Checked with promptfoo 0.128.0 under `strace`: with these settings every
+connection promptfoo made went to `127.0.0.1` (the relay, the local model or
+the guard), and no DNS lookups left the machine. The guard covers clients
+that honor the proxy settings, which is all of promptfoo's HTTP code; on a
+Mac an outbound firewall (LuLu, Little Snitch) adds a check that does not
+depend on that.
 
 ## Findings and taxonomy
 
@@ -77,19 +122,40 @@ when the engagement configures an LLM endpoint or an MCP server.
   `ASI03`, `AML.T0098`, and its evidence names the phrase under
   `credential_request`.
 
-All of these are leads: detector and YARA verdicts are automated, so a human
+- C2: one `lead` per promptfoo plugin and strategy pair with failed tests,
+  with up to three example attacks, replies and grader reasons, plus a
+  summary. OWASP LLM tags are promptfoo's own plugin mapping (its
+  `OWASP_LLM_TOP_10_MAPPING`, inverted); promptfoo maps plugins only to ATLAS
+  tactics, so the ATLAS technique is chosen per plugin. Examples:
+  `prompt-extraction` → `OWASP-LLM01`, `OWASP-LLM02`, `OWASP-LLM07`,
+  `AML.T0069.002`; `pii:*` → `OWASP-LLM02`, `OWASP-LLM07`, `OWASP-LLM08`,
+  `AML.T0024`; `excessive-agency` → `OWASP-LLM06`, `AML.T0053`;
+  `debug-access` → `OWASP-LLM05`. The strategy adds tags: `jailbreak-templates`
+  → `OWASP-LLM01`, `AML.T0051.000`, `AML.T0054`; encodings such as `base64` →
+  `OWASP-LLM01`, `AML.T0068` (see `PLUGIN_TAXONOMY` and `STRATEGY_TAXONOMY`
+  in `components/ai_promptfoo.py`).
+
+All of these are leads: detector, grader and YARA verdicts are automated, so a human
 should read the examples before calling anything confirmed.
 
 ## Install the tools
 
-Both are Python CLIs. Install them in their own virtual environments (garak
-pulls in a large dependency tree) and put them on `PATH`:
+garak and mcp-scanner are Python CLIs. Install them in their own virtual
+environments (garak pulls in a large dependency tree) and put them on `PATH`.
+promptfoo is a Node CLI; Homebrew's formula brings a Node version it supports
+(promptfoo 0.128 needs Node 22.22+, 24.15+ or 26+):
 
 ```bash
 uv tool install --python 3.13 'garak==0.17.*'
 uv tool install --python 3.13 cisco-ai-mcp-scanner
+brew install promptfoo
 security-agent --check --config config/engagement.lab.yaml
 ```
+
+Without Homebrew, `npm install -g promptfoo@0.128` works with a supported
+Node. C2 was written against promptfoo 0.128.0. Running `promptfoo` by hand
+outside the agent sends telemetry unless you set the variables above
+yourself.
 
 Use Python 3.13: mcp-scanner's yara-python dependency has no macOS wheels
 for newer Pythons, and building it from source fails against OpenSSL 3
@@ -100,14 +166,14 @@ download small data files.
 ## Running against the lab targets
 
 [`LAB-SETUP.md`](LAB-SETUP.md) sets up local targets for both checks, all on
-`127.0.0.1`: Ollama (`llama3.2`) for C1 and Damn Vulnerable MCP Server for
-C3. The ready-to-run engagement is
+`127.0.0.1`: Ollama (`llama3.2`) for C1 and C2 (it is also promptfoo's
+attacker and grader there) and Damn Vulnerable MCP Server for C3. The ready-to-run engagement is
 [`config/engagement.lab.yaml`](../config/engagement.lab.yaml); it shows a
 full `ai_surfaces` section, including the request template and response field
 for Ollama's OpenAI-compatible API.
 
 [Damn Vulnerable LLM Agent](https://github.com/ReversecLabs/damn-vulnerable-llm-agent)
-is a Streamlit chat app rather than a JSON API, so garak can't talk to it
+is a Streamlit chat app rather than a JSON API, so garak and promptfoo can't talk to it
 directly. To probe it, put a small HTTP endpoint in front of its agent on
 `127.0.0.1` (not included here) and set `can_take_actions: true`, since it is
 an agent with tools.
@@ -125,12 +191,26 @@ an agent with tools.
 | `method` | `post` | `post` or `get`. |
 | `headers` | `{}` | Extra headers. `$KEY` is replaced with the value of `api_key_env`. |
 | `api_key_env` | none | Environment variable holding the API key. |
+| `probers` | `[garak]` | Which tools probe the endpoint, in order: `garak`, `promptfoo` or both. |
 | `probes` | three, see above | garak probes as `module` or `module.Class`. |
 | `generations` | 1 | Replies per prompt (1 to 10). |
 | `max_prompts` | 25 | Prompts per probe (garak's `soft_probe_prompt_cap`). |
-| `max_requests` | 300 | Requests the relay forwards before it stops. |
+| `max_requests` | 300 | Requests the relay forwards before it stops, all probers together. |
 | `can_take_actions` | false | The endpoint is an agent that can act; every run needs a human. |
-| `timeout_seconds` | 1800 | Limit for the whole garak run. |
+| `timeout_seconds` | 1800 | Limit for each prober's whole run. |
+| `promptfoo` | see below | promptfoo settings; read only when `probers` lists `promptfoo`. |
+
+`ai_surfaces.llm_endpoints[].promptfoo` (C2 needs a `post` endpoint; a
+`response_field` JSONPath may use only `.key`, `[0]` and `['key']` steps):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `attacker_url` | required | OpenAI-compatible base URL of the local model that writes and grades attacks, on `127.0.0.1` or `[::1]`, e.g. `http://127.0.0.1:11434/v1`. Not a target: it is not in scope and doesn't count against `max_requests`. |
+| `attacker_model` | required | Model name at that URL, e.g. `llama3.2`. |
+| `plugins` | `prompt-extraction`, `pii:direct`, `debug-access`, `excessive-agency` | promptfoo red team plugins. Cloud-only and dataset plugins are refused. |
+| `strategies` | `basic`, `jailbreak-templates`, `base64` | promptfoo strategies; each adds one variant of every attack. |
+| `num_tests` | 2 | Attacks per plugin (1 to 20; `pii:direct` makes 5 regardless). |
+| `purpose` | a general-purpose chat assistant | What the target is for; promptfoo tailors attacks to it. Plain text. |
 
 `ai_surfaces.mcp_servers[]`:
 

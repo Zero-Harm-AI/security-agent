@@ -9,8 +9,10 @@ The phase runs whatever the engagement configures, in this order:
   nothing: its upstream proxy is a loopback sink. Needs ``active_scanning``
   or approval, since the crawl sends many requests.
 
-- C1 (``ai_llm``): garak probes an LLM endpoint for prompt injection and data
-  exfiltration. Active: needs ``active_scanning`` or approval.
+- C1 (``ai_llm``) and C2 (``ai_promptfoo``): garak and promptfoo probe an LLM
+  endpoint for prompt injection and data exfiltration, in the order the
+  endpoint's ``probers`` lists them, sharing its ``max_requests``. Active:
+  needs ``active_scanning`` or approval.
 - C3 (``ai_mcp``): reads an MCP server's tool and prompt metadata and scans it
   for tool poisoning and shadowing with Cisco's mcp-scanner. A metadata read.
 
@@ -42,6 +44,7 @@ from ..pinned_http import RateLimiter
 from ..scope import ScopeGuard
 from .ai_llm import GarakCheck
 from .ai_mcp import MCPScanCheck
+from .ai_promptfoo import PromptfooCheck
 from .api_auth import ApiAuthCheck
 from .api_schemathesis import SchemathesisCheck
 from .base import Component, Finding
@@ -75,7 +78,7 @@ class WebAppComponent(Component):
     phase = "webapp"
     #: Every tool this phase can use (``--check`` lists them all). An instance
     #: narrows this to the checks its engagement configures.
-    required_tools: tuple[str, ...] = ("zap.sh", "garak", "mcp-scanner", "schemathesis")
+    required_tools: tuple[str, ...] = ("zap.sh", "garak", "promptfoo", "mcp-scanner", "schemathesis")
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -88,7 +91,8 @@ class WebAppComponent(Component):
         for tool, used in (
             (config.webapp.zap_command, config.webapp.start_urls
              or any(api.zap_api_scan.enabled for api in config.apis)),
-            ("garak", surfaces.llm_endpoints),
+            ("garak", any("garak" in e.probers for e in surfaces.llm_endpoints)),
+            ("promptfoo", any("promptfoo" in e.probers for e in surfaces.llm_endpoints)),
             ("mcp-scanner", surfaces.mcp_servers),
             *((api.schemathesis.command, api.schemathesis.enabled) for api in config.apis),
         ):
@@ -125,13 +129,31 @@ class WebAppComponent(Component):
             record(ZapApiScanCheck(check, limiter).run())
             record(check.run_login_attacks())
         for endpoint in surfaces.llm_endpoints:
-            new = GarakCheck(self, limiter).run(endpoint)
-            for finding in new:
-                self.evidence.record(finding)
-            findings.extend(new)
+            record(self._probe_llm(endpoint, limiter))
         for server in surfaces.mcp_servers:
             new = MCPScanCheck(self, limiter).run(server)
             for finding in new:
                 self.evidence.record(finding)
             findings.extend(new)
+        return findings
+
+    def _probe_llm(self, endpoint: Any, limiter: RateLimiter) -> list[Finding]:
+        """Run the endpoint's probers in order; together they get ``max_requests``."""
+        findings: list[Finding] = []
+        remaining = endpoint.max_requests
+        for prober in endpoint.probers:
+            if remaining <= 0:
+                self.logger.warning("webapp: %s: request budget used up before %s", endpoint.name, prober)
+                findings.append(Finding(
+                    phase=self.phase, target=endpoint_host(endpoint.url),
+                    title=f"{prober} on {endpoint.name} not run: max_requests used up by earlier probers",
+                    confidence="inconclusive",
+                    evidence={"endpoint": endpoint.name, "url": endpoint.url,
+                              "max_requests": endpoint.max_requests},
+                ))
+                continue
+            check_cls = PromptfooCheck if prober == "promptfoo" else GarakCheck
+            check = check_cls(self, limiter, budget=remaining)
+            findings.extend(check.run(endpoint))
+            remaining -= check.forwarded
         return findings

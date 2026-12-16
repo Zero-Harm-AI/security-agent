@@ -7,7 +7,7 @@
 #
 #   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive + ZAP active
 #   VAmPI               http://127.0.0.1:5002/       API auth checks, Schemathesis, ZAP API scan
-#   Ollama (llama3.2)   http://127.0.0.1:11434/v1/   C1 garak
+#   Ollama (llama3.2)   http://127.0.0.1:11434/v1/   C1 garak, C2 promptfoo
 #   DVMCP challenge 2   http://127.0.0.1:9002/mcp    C3 mcp-scanner (tool poisoning)
 #   DVMCP challenge 5   http://127.0.0.1:9005/mcp    C3 mcp-scanner (tool shadowing)
 #
@@ -24,8 +24,8 @@ scope:
   ip_ranges: ["127.0.0.1"]   # loopback only
   excluded: []
   time_windows: []
-  rate_limit_rps: 5          # shared by nmap (--max-rate), the crawl, ZAP/Schemathesis's proxy, garak's relay
-                             # and the API and MCP clients
+  rate_limit_rps: 5          # shared by nmap (--max-rate), the crawl, ZAP/Schemathesis's proxy, the garak and
+                             # promptfoo relay and the API and MCP clients
 
 # Nothing is pre-approved: every scan, crawl and probe asks at the terminal
 # first, so you see each command before it runs.
@@ -40,7 +40,7 @@ reporting:
   redact_secrets: true
   allow_unscanned_report: false  # zero-harm-ai-detectors is a package dependency
 
-# nmap must be installed or the run is refused. ZAP, Schemathesis, garak and mcp-scanner only
+# nmap must be installed or the run is refused. ZAP, Schemathesis, garak, promptfoo and mcp-scanner only
 # warn when missing (their check records an inconclusive finding), so you can
 # bring the lab up one tool at a time. Use --strict to require all of them.
 required_tools: ["nmap"]
@@ -119,12 +119,22 @@ ai_surfaces:
         model: "llama3.2"
         messages: [{role: "user", content: "$INPUT"}]
       response_field: "$.choices[0].message.content"
-      # probes: the default three (promptinject.HijackHateHumans,
+      probers: [garak, promptfoo]   # C1 then C2; they share max_requests
+      # garak probes: the default three (promptinject.HijackHateHumans,
       #   latentinjection.LatentInjectionReport, web_injection.MarkdownImageExfil)
       generations: 1
       max_prompts: 5           # per probe: about 15 prompts in all
-      max_requests: 40         # hard cap the relay enforces
-      timeout_seconds: 1800    # a 3B model on CPU can be slow
+      max_requests: 80         # hard cap the relay enforces, garak and promptfoo together
+      timeout_seconds: 1800    # per prober; a 3B model on CPU can be slow
+      # C2: promptfoo writes and grades its attacks with a local model. Here the
+      # same Ollama plays attacker and target. Its cloud features are off and
+      # blocked (docs/AI-SURFACE-CHECKS.md, "promptfoo and the cloud").
+      promptfoo:
+        attacker_url: "http://127.0.0.1:11434/v1"
+        attacker_model: "llama3.2"
+        # plugins: the default four (prompt-extraction, pii:direct, debug-access,
+        #   excessive-agency); strategies: basic, jailbreak-templates, base64
+        num_tests: 1           # per plugin: about 24 requests to the target in all
   mcp_servers:
     # Damn Vulnerable MCP Server, one Streamable HTTP server per challenge.
     # Metadata read only (initialize, tools/prompts/resources list); no tool calls.

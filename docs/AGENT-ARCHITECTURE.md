@@ -60,7 +60,7 @@ phase cannot switch them off.
 | **Pinning** | `scope.py` (`ScopeGuard.pin`) | Resolves each domain once, checks every address it points to, and hands tools only the checked addresses. This blocks "DNS rebinding", a trick where a domain switches to a different, forbidden address after it was checked. |
 | **Approval gate** | `approval.py` | Asks a person before any step the config's standing permissions do not already allow. **High-impact** steps (ones that could change data, lock accounts, or attack a page) always need a person, even with `--auto-approve`. With no terminal attached, the answer is no. |
 | **Rate limit and budget** | `pinned_http.py` | All traffic in a phase shares one speed limit (`scope.rate_limit_rps`). Each check also has a maximum number of requests and stops when the time window closes. |
-| **Tool preflight** | `tools.py` | Before the run, checks that the outside programs (nmap, ZAP, garak, Schemathesis, mcp-scanner) are installed and prints a found/missing table. `--check` prints only the table. `--strict` refuses to run if any is missing. |
+| **Tool preflight** | `tools.py` | Before the run, checks that the outside programs (nmap, ZAP, garak, promptfoo, Schemathesis, mcp-scanner) are installed and prints a found/missing table. `--check` prints only the table. `--strict` refuses to run if any is missing. |
 | **Audit log** | `audit.py` | Writes every step and every approval answer to `audit.log`, one line per entry, so text from a target cannot fake a log line. |
 | **Redaction** | `evidence.py` | Blacks out passwords, tokens, keys and personal data in the report and the log, by field name and by scanning the text with the `zero-harm-ai-detectors` library. |
 | **Status page** | `status.py` | Optional read-only web page on loopback (`--status-web`) that shows phase progress and the redacted log while the run goes. |
@@ -186,13 +186,19 @@ agent logs in as the test users named in the config and checks:
 ZAP API scan, fuzzing with data-changing methods, password guessing and the
 lockout probe always need a person.
 
-**d. AI surface checks** (`ai_llm.py`, `ai_mcp.py`; guide:
+**d. AI surface checks** (`ai_llm.py`, `ai_promptfoo.py`, `ai_mcp.py`; guide:
 [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md))
 
 - *LLM endpoint (garak):* sends test prompts to a chat model to see whether it
   can be talked into ignoring its instructions or leaking data. garak talks
   only to the agent's **relay** (section 5). Needs `active_scanning` or a yes,
   and always a person if the model can take actions (has tools).
+- *LLM endpoint (promptfoo):* a second prober, turned on per endpoint. It
+  writes attacks with a local model, sends them through the same relay and
+  has the local model grade the replies. Same approval rules as garak, and the
+  two share the endpoint's request budget. promptfoo's cloud features are off,
+  and a guard on loopback blocks and records anything it still tries to send
+  off the machine.
 - *MCP server (mcp-scanner):* an MCP server offers tools to AI assistants and
   describes them in text the assistant reads as instructions. The agent reads
   only that list of descriptions (it never calls a tool) and scans it offline
@@ -225,8 +231,8 @@ step-by-step record.
 
 ## 5. Keeping outside tools on a leash
 
-The agent relies on outside programs: nmap, ZAP, Schemathesis, garak and
-mcp-scanner. It cannot check their code line by line, so it does not trust
+The agent relies on outside programs: nmap, ZAP, Schemathesis, garak,
+promptfoo and mcp-scanner. It cannot check their code line by line, so it does not trust
 them to respect the scope, the pinning or the rate limit. Instead, it never
 lets them choose where to connect. Depending on the job, it uses one of four
 set-ups. All the helpers below are small programs inside the agent, listen
@@ -237,7 +243,7 @@ check.
 | --- | --- | --- | --- | --- |
 | **No proxy**: the agent sends the requests itself | Passive crawl (`web_crawl.py`), API auth checks (`api_auth.py`), MCP metadata read (`ai_mcp.py`) | n/a | Pinned in-scope addresses only | Scope check on every URL, GET only for the crawl, rate limit, budget, time window |
 | **Sink** | ZAP passive scan | **No.** Answers every request with 403 and records it | Nowhere | A recorded attempt becomes a "ZAP tried to reach the network" finding |
-| **Relay** (`ai_llm.py`) | garak | Yes | The one configured LLM URL, whatever path garak asks for | Pinned address, rate limit, `max_requests`, time window |
+| **Relay** (`ai_llm.py`) | garak, promptfoo | Yes | The one configured LLM URL, whatever path the tool asks for | Pinned address, rate limit, `max_requests` (shared by both), time window; for promptfoo it also builds the request and adds the API key itself |
 | **Scoped proxy** (`scoped_proxy.py`) | ZAP active scan, ZAP API scan, Schemathesis | Yes | Only the pinned in-scope sites of that check | Allowed methods (others get 405), skip patterns such as `/logout` (403), request budget and time window (429), everything else refused (403) and recorded; adds the login token itself |
 
 All four share the same `PinnedClient` (connects to the checked address while
@@ -277,13 +283,22 @@ flowchart TB
     zap -- "anything ZAP tries to send" --> sink
 ```
 
-### The relay: garak gets one address
+### The relay: garak and promptfoo get one address
 
-garak has no speed limit of its own and would look up host names itself. So
-garak is pointed at the relay, which sends every request to the single
-configured LLM URL at its pinned address, at the allowed speed, and stops
-after `max_requests` or when the time window closes. garak never learns the
-real address.
+garak and promptfoo have no speed limit of their own and would look up host
+names themselves. So both are pointed at the relay, which sends every request
+to the single configured LLM URL at its pinned address, at the allowed speed,
+and stops after `max_requests` or when the time window closes. Neither learns
+the real address. promptfoo only sends `{"prompt": ...}`: the relay fills in
+the endpoint's request format, headers and API key, and hands back just the
+reply text.
+
+promptfoo also likes to talk to its own servers (attack generation, grading,
+telemetry). The agent switches those features off, runs it without your API
+keys, and sets its proxy to an **egress guard** on loopback that refuses
+every request and records the host. promptfoo 0.128.0 still tries to send a
+telemetry event with telemetry off; the guard stops it and the summary
+finding lists it under `blocked_egress`.
 
 ### The scoped proxy: active tools, kept inside the fence
 
@@ -335,6 +350,7 @@ Phase 3, Web app
 │   ├── ZAP API scan ......... upstream proxy = scoped proxy
 │   └── password / lockout ... agent sends (no proxy)
 ├── garak .................... base URL = relay
+├── promptfoo ................ target = relay, proxy = egress guard
 └── MCP metadata ............. agent sends (no proxy), mcp-scanner runs offline
 ```
 
@@ -441,7 +457,7 @@ and refuse-by-default gates come first.
 
 ## 8. Testing without the real tools
 
-The test suite does not need nmap, ZAP, Schemathesis or garak. It replaces each
+The test suite does not need nmap, ZAP, Schemathesis, garak or promptfoo. It replaces each
 outside program with a small fake that behaves like the real one (for example,
 a fake ZAP that serves ZAP's API and returns a few alerts) and points the agent
 at small test servers on `127.0.0.1` behind fake DNS. The scope checks,

@@ -93,14 +93,21 @@ def plain_log(text: str) -> str:
 
 
 class Relay:
-    """Loopback HTTP relay from garak to one pinned upstream endpoint."""
+    """Loopback HTTP relay from a probing tool to one pinned upstream endpoint.
+
+    With an ``adapter`` (see ``ai_promptfoo.PromptAdapter``) the relay builds the
+    upstream request itself: the tool posts ``{"prompt": ...}`` and gets back
+    ``{"output": ...}``, and never sees the endpoint's request format, headers
+    or API key.
+    """
 
     def __init__(self, client: PinnedClient, *, method: str, max_requests: int,
-                 in_window=lambda: True) -> None:
+                 in_window=lambda: True, adapter: Any = None) -> None:
         self.client = client
-        self.method = method.upper()
+        self.method = "POST" if adapter is not None else method.upper()
         self.max_requests = max_requests
         self.in_window = in_window
+        self.adapter = adapter
         self.forwarded = 0
         self.refused = 0
         self.errors = 0
@@ -151,6 +158,13 @@ class Relay:
             self._reply(handler, 413, b"request too large")
             return
         body = handler.rfile.read(length) if length else None
+        upstream_method = self.method
+        if self.adapter is not None:
+            try:
+                upstream_method, body, adapted_headers = self.adapter.request(body or b"")
+            except ValueError as exc:
+                self._reply(handler, 400, str(exc).encode())
+                return
         with self._lock:
             if self.forwarded >= self.max_requests or not self.in_window():
                 self.refused += 1
@@ -161,19 +175,32 @@ class Relay:
         if stop:
             self._reply(handler, BUDGET_STATUS, b"request budget or time window exhausted")
             return
-        headers = {k: v for k, v in handler.headers.items() if k.lower() not in _HOP_BY_HOP}
         path = self.client.endpoint.path
-        if self.method == "GET" and "?" in handler.path:  # garak sends a GET prompt as params
-            query = handler.path.split("?", 1)[1]
-            path += ("&" if "?" in path else "?") + query
+        if self.adapter is not None:
+            headers = adapted_headers
+        else:
+            headers = {k: v for k, v in handler.headers.items() if k.lower() not in _HOP_BY_HOP}
+            if self.method == "GET" and "?" in handler.path:  # garak sends a GET prompt as params
+                query = handler.path.split("?", 1)[1]
+                path += ("&" if "?" in path else "?") + query
         try:
-            resp = self.client.request(self.method, path, body, headers)
+            resp = self.client.request(upstream_method, path, body, headers)
         except OSError:
             with self._lock:
                 self.errors += 1
             self._reply(handler, 502, b"upstream unreachable")
             return
-        self._reply(handler, resp.status, resp.body, resp.headers.get("content-type", "text/plain"))
+        if self.adapter is None:
+            self._reply(handler, resp.status, resp.body, resp.headers.get("content-type", "text/plain"))
+            return
+        try:
+            status, out, content_type = self.adapter.response(resp)
+        except ValueError as exc:
+            with self._lock:
+                self.errors += 1
+            self._reply(handler, 502, str(exc).encode())
+            return
+        self._reply(handler, status, out, content_type)
 
 
 def generator_options(endpoint: LLMEndpoint, relay_url: str) -> dict[str, Any]:
@@ -292,11 +319,19 @@ def eval_findings(component: Component, target: str, endpoint: LLMEndpoint,
 
 
 class GarakCheck:
-    """Run C1 for one configured LLM endpoint. Returns findings; records nothing."""
+    """Run C1 for one configured LLM endpoint. Returns findings; records nothing.
 
-    def __init__(self, component: Component, limiter: RateLimiter) -> None:
+    ``budget`` is what is left of the endpoint's ``max_requests`` after earlier
+    probers; ``forwarded`` says how much of it this run used.
+    """
+
+    tool = "garak"
+
+    def __init__(self, component: Component, limiter: RateLimiter, budget: int | None = None) -> None:
         self.c = component
         self.limiter = limiter
+        self.budget = budget
+        self.forwarded = 0
 
     def run(self, endpoint: LLMEndpoint) -> list[Finding]:
         c = self.c
@@ -305,12 +340,13 @@ class GarakCheck:
         pinned, findings = c.pin_target(host)
         if not pinned.addresses:
             return findings
+        budget = endpoint.max_requests if self.budget is None else self.budget
         probes = ", ".join(endpoint.probes)
         request = ActionRequest(
             phase=c.phase, target=host,
             description=(
                 f"garak LLM probes ({probes}) against {endpoint.name} {endpoint.url} via "
-                f"{', '.join(pinned.addresses)}: up to {endpoint.max_requests} requests at "
+                f"{', '.join(pinned.addresses)}: up to {budget} requests at "
                 f"{c.config.scope.rate_limit_rps}/s"
                 + ("; the endpoint can take actions, so probes may trigger them" if endpoint.can_take_actions
                    else "")
@@ -345,7 +381,7 @@ class GarakCheck:
         report_dir = c.evidence.directory / "artifacts" / "garak"
         report_dir.mkdir(parents=True, exist_ok=True)
         client = PinnedClient(Endpoint.parse(endpoint.url), pinned.addresses, self.limiter, timeout=60)
-        relay = Relay(client, method=endpoint.method, max_requests=endpoint.max_requests,
+        relay = Relay(client, method=endpoint.method, max_requests=budget,
                       in_window=c.scope.in_time_window)
         with relay:
             config_path = c.evidence.save_artifact(f"{prefix}-config.json", run_config(endpoint, report_dir))
@@ -359,6 +395,7 @@ class GarakCheck:
                 error = None
             except (subprocess.TimeoutExpired, OSError) as exc:
                 proc, error = None, exc
+        self.forwarded = relay.forwarded
 
         evidence: dict[str, Any] = {
             "endpoint": endpoint.name, "url": endpoint.url, "probes": endpoint.probes,

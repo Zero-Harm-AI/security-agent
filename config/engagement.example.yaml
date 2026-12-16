@@ -77,7 +77,7 @@ apis: []
 #    schemathesis: {enabled: true, identity: user-a}
 #    zap_api_scan: {enabled: true, identity: user-a}
 
-# AI surfaces for the webapp phase (garak, mcp-scanner). Each URL's host must
+# AI surfaces for the webapp phase (garak, promptfoo, mcp-scanner). Each URL's host must
 # be in scope above. See docs/AI-SURFACE-CHECKS.md for every option.
 ai_surfaces:
   llm_endpoints: []          # e.g. [{name: chat, url: "https://staging.example.com/api/chat",

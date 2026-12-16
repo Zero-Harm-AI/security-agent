@@ -22,9 +22,9 @@ CORE = (DiscoveryComponent, InfrastructureComponent)
 def test_phases_declare_their_tools():
     assert DiscoveryComponent.required_tools == ("nmap",)
     assert InfrastructureComponent.required_tools == ("nmap",)
-    assert WebAppComponent.required_tools == ("zap.sh", "garak", "mcp-scanner", "schemathesis")
+    assert WebAppComponent.required_tools == ("zap.sh", "garak", "promptfoo", "mcp-scanner", "schemathesis")
     declared = {tool for phase in PHASES for tool in phase.required_tools}
-    assert declared == {"nmap", "zap.sh", "garak", "mcp-scanner", "schemathesis"}
+    assert declared == {"nmap", "zap.sh", "garak", "promptfoo", "mcp-scanner", "schemathesis"}
 
 
 def test_check_groups_phases_per_tool():
