@@ -1,6 +1,7 @@
-# AI Security Roadmap
+# Security Roadmap
 
-This plan adds AI-specific work to `security-agent`: protecting the agent itself
+This plan started as the AI security plan and now also tracks the general gaps
+listed below. Its AI part adds AI-specific work to `security-agent`: protecting the agent itself
 once a language model is plugged in, testing targets that expose AI features
 (chatbots, LLM APIs, MCP servers, model files), and labeling findings with the
 standard AI risk taxonomies. It complements the workflow in
@@ -19,6 +20,42 @@ them pass `ScopeGuard.require`, active or high-impact actions go through the
 redacting `EvidenceStore`. External tools run via `subprocess` and are optional:
 if one is missing, the check records an `inconclusive` finding, as discovery does
 for nmap.
+
+## What it catches today
+
+In plain terms, a run against the targets an engagement lists can find:
+
+- **Open ports and what runs on them.** Discovery (nmap) finds open ports on the
+  listed hosts and ranges. Infrastructure (`nmap -sV`) names the service and
+  its version on each open port.
+- **Common web flaws.** The ZAP passive scan flags things like missing security
+  headers and unsafe cookies on crawled pages
+  ([`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)). With approval, the ZAP
+  active scan tries injection attacks such as SQL injection and cross-site
+  scripting ([`WEBAPP-ACTIVE-SCAN.md`](WEBAPP-ACTIVE-SCAN.md)).
+- **Broken API login and access control.** Weak or forged tokens, one user
+  reading another user's data (BOLA), normal users reaching admin endpoints,
+  tokens that still work after logout, mass assignment, and weak passwords on
+  accounts listed for guessing, plus Schemathesis and the ZAP API scan for a
+  documented API ([`API-SECURITY-CHECKS.md`](API-SECURITY-CHECKS.md)).
+- **AI and MCP weaknesses.** Prompt injection and data leaks in chatbots and
+  LLM APIs (garak, promptfoo), and poisoned or shadowing tool descriptions in
+  MCP servers ([`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)).
+
+## Main gaps
+
+Most real break-ins and website defacements start with a known, unpatched flaw
+in a web server, CMS or plugin, an exposed admin page, a stolen password, or an
+injection bug. The agent covers injection and some login weaknesses, but not
+yet the items below. Each one is a roadmap item: mark it ✅ with a short "Done"
+note when it lands, or delete the row once the note is no longer useful.
+
+| Item | Gap | Possible approach | Effort |
+|---|---|---|---|
+| E1 | **Known vulnerabilities (CVEs).** Infrastructure reports software versions but does not say which of them have known, published flaws. This is the most common way in, so it matters most. | Match the service versions infrastructure already found against CVE data, and/or run [nuclei](https://github.com/projectdiscovery/nuclei) templates (MIT) against in-scope web targets. Same guards as other tools: pinned addresses through the scoped proxy, rate limit, time window, approval for anything active, offline template set (no cloud upload). | M |
+| E2 | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. | M |
+| E3 | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. | M–L |
+| E4 | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. The automation phase is still a stub. | Implement the automation phase: scheduled runs of the read-only checks inside the engagement's time window, a diff against the previous report so only new findings are raised, and an alert when one appears. Active and high-impact checks still wait for a human. | M |
 
 ## Phase A — Protect the agent from its targets (do first)
 
@@ -88,4 +125,5 @@ production:
    [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C4 if an
    engagement needs it. The ZAP passive scan (done, outside the roadmap's
    AI items) covers general web weaknesses in the same phase.
-4. D when an LLM loop is added.
+4. E1 next (known vulnerabilities), then E2 on top of it; E3 and E4 after.
+5. D when an LLM loop is added.

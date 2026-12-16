@@ -21,7 +21,7 @@ security-agent/
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
 │   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
-│   ├── AI-SECURITY-ROADMAP.md            # Planned AI security checks + agent hardening
+│   ├── AI-SECURITY-ROADMAP.md            # Coverage, main gaps, planned AI checks
 │   ├── AI-SURFACE-CHECKS.md              # garak / promptfoo / MCP checks: config, guardrails
 │   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
 │   ├── WEBAPP-ACTIVE-SCAN.md             # ZAP active scan (injection, XSS) behind the scoped proxy
