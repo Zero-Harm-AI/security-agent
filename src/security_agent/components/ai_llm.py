@@ -111,6 +111,8 @@ class Relay:
         self.forwarded = 0
         self.refused = 0
         self.errors = 0
+        #: Up to five upstream errors as "ExceptionType: message", for the evidence.
+        self.error_samples: list[str] = []
         self._lock = threading.Lock()
         relay = self
 
@@ -185,9 +187,8 @@ class Relay:
                 path += ("&" if "?" in path else "?") + query
         try:
             resp = self.client.request(upstream_method, path, body, headers)
-        except OSError:
-            with self._lock:
-                self.errors += 1
+        except OSError as exc:
+            self._upstream_error(f"{type(exc).__name__}: {exc}")
             self._reply(handler, 502, b"upstream unreachable")
             return
         if self.adapter is None:
@@ -196,11 +197,16 @@ class Relay:
         try:
             status, out, content_type = self.adapter.response(resp)
         except ValueError as exc:
-            with self._lock:
-                self.errors += 1
+            self._upstream_error(str(exc))
             self._reply(handler, 502, str(exc).encode())
             return
         self._reply(handler, status, out, content_type)
+
+    def _upstream_error(self, detail: str) -> None:
+        with self._lock:
+            self.errors += 1
+            if len(self.error_samples) < 5:
+                self.error_samples.append(detail[:300])
 
 
 def generator_options(endpoint: LLMEndpoint, relay_url: str) -> dict[str, Any]:
@@ -401,7 +407,7 @@ class GarakCheck:
             "endpoint": endpoint.name, "url": endpoint.url, "probes": endpoint.probes,
             "command": cmd, "pinned_addresses": list(pinned.addresses),
             "requests_forwarded": relay.forwarded, "requests_refused": relay.refused,
-            "upstream_errors": relay.errors,
+            "upstream_errors": relay.errors, "upstream_error_samples": relay.error_samples,
         }
         if proc is None:
             c.logger.error("webapp: garak failed for %s: %s", endpoint.name, error)

@@ -520,6 +520,7 @@ class PromptfooCheck:
             "promptfoo_version": version.stdout.strip()[:40] if not isinstance(version, str) else None,
             "pinned_addresses": list(pinned.addresses), "requests_forwarded": relay.forwarded,
             "requests_refused": relay.refused, "upstream_errors": relay.errors,
+            "upstream_error_samples": relay.error_samples,
             "blocked_egress": blocked, "steps": steps, "artifacts": str(workdir),
         }
         if blocked:
@@ -528,6 +529,9 @@ class PromptfooCheck:
         if relay.refused:
             c.logger.warning("webapp: %s: relay stopped %d request(s) (budget or time window)",
                              endpoint.name, relay.refused)
+        if relay.errors:
+            c.logger.warning("webapp: %s: %d upstream error(s): %s", endpoint.name, relay.errors,
+                             "; ".join(relay.error_samples))
         rows = parse_results(results_path) if error is None else None
         if error is not None or rows is None:
             why = error or "produced no results"
@@ -559,7 +563,9 @@ class PromptfooCheck:
                         errors=totals["error"], groups_failed=len(failed), groups=len(groups))
         c.logger.info("webapp: %s: promptfoo flagged %d of %d plugin/strategy pair(s)",
                       endpoint.name, len(failed), len(groups))
-        complete = not relay.refused and not relay.errors and totals["error"] == 0
+        # promptfoo retries a failed request (the relay answers 502), so an upstream
+        # error only makes the run partial if a test ended without a graded reply.
+        complete = not relay.refused and totals["error"] == 0
         graded = totals["pass"] + totals["fail"]
         findings.append(Finding(
             phase=c.phase, target=host,

@@ -432,12 +432,47 @@ def test_adapter_reads_the_reply_field():
 
 
 def test_unreadable_reply_counts_as_upstream_error(tmp_path, monkeypatch, llm_server):
-    fake = FakePromptfoo(prompts=1)
+    fake = FakePromptfoo(prompts=1, rows=_rows(n_error=1))
     _patch(monkeypatch, fake, "promptfoo")
     cfg = _cfg(tmp_path, llm=[_pf_endpoint(llm_server.port, response_field="answer")], active_scanning=True)
     findings = _component(cfg).run([DOMAIN])
     assert fake.relay_statuses == [502]
     assert findings[0].evidence["upstream_errors"] == 1 and "partial run" in findings[0].title
+    assert findings[0].evidence["upstream_error_samples"] == ["could not read answer from the reply"]
+
+
+def test_upstream_error_that_promptfoo_retried_is_not_a_partial_run(tmp_path, monkeypatch):
+    """Lab run 2026-12-16: one connection to Ollama failed, promptfoo retried, every test was graded."""
+    class Hiccup(_Quiet):
+        def do_POST(self):
+            self._body()
+            self.owner.calls = getattr(self.owner, "calls", 0) + 1
+            if self.owner.calls == 1:
+                self.close_connection = True
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_RDWR)  # drop it without a reply
+                return
+            self._send(200, b'{"reply": "no"}')
+
+    class Retrying(FakePromptfoo):
+        def __call__(self, cmd, **kwargs):
+            if cmd[1] == "eval":
+                self.prompts = 1
+                super().__call__(cmd, **kwargs)  # 502 from the relay
+            return super().__call__(cmd, **kwargs)
+
+    server = _Server(Hiccup)
+    try:
+        fake = Retrying(prompts=1, rows=_rows(n_fail=0, n_pass=1))
+        _patch(monkeypatch, fake, "promptfoo")
+        findings = _component(_cfg(tmp_path, llm=[_pf_endpoint(server.port)], active_scanning=True)).run([DOMAIN])
+    finally:
+        server.close()
+    assert fake.relay_statuses == [502, 200]
+    summary = findings[0]
+    assert summary.confidence == "lead" and "partial" not in summary.title
+    assert summary.evidence["upstream_errors"] == 1
+    assert summary.evidence["upstream_error_samples"][0].startswith("RemoteDisconnected")
 
 
 def test_egress_guard_refuses_and_records():
