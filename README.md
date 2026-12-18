@@ -153,6 +153,10 @@ security-agent --config config/engagement.yaml
 # (compared with the most recent earlier report-<UTC time>.json, or --baseline <report>):
 security-agent --config config/engagement.yaml --fail-on-new confirmed
 
+# Write the report, audit.log and tool output to another folder than the
+# config's reporting.evidence_dir (the run prints the report's path at the end):
+security-agent --config config/engagement.yaml --evidence-dir evidence/nightly
+
 # Full run with a live status page in the browser:
 security-agent --config config/engagement.yaml --status-web --open-browser
 ```

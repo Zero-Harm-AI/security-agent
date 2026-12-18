@@ -241,6 +241,13 @@ def main(argv: list[str] | None = None) -> int:
              "lists them in unattended_approvals.",
     )
     parser.add_argument(
+        "--evidence-dir",
+        metavar="DIR",
+        help="Write the report, audit.log and tool output to DIR instead of the "
+             "config's reporting.evidence_dir. Each run's report is "
+             "DIR/report-<UTC time>.json, compared with the latest earlier one in DIR.",
+    )
+    parser.add_argument(
         "--baseline",
         metavar="REPORT",
         help="Compare findings with this earlier report instead of the most recent "
@@ -289,6 +296,11 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Invalid config: {exc}", file=sys.stderr)
         return 1
+    if args.evidence_dir is not None:
+        if not args.evidence_dir.strip():
+            print("Invalid --evidence-dir: empty path", file=sys.stderr)
+            return 1
+        config.reporting["evidence_dir"] = args.evidence_dir
     agent = Agent(config, auto_approve=args.auto_approve, baseline=args.baseline)
 
     problems, warnings = agent.preflight(strict=args.strict)
@@ -330,9 +342,20 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  - [{ref['confidence']}] {ref['target']}: {ref['title']}", file=sys.stderr)
                 exit_code = EXIT_NEW_FINDINGS
     finally:
+        _print_report_location(agent)
         if server is not None:
             _serve_until_interrupt(server)
     return exit_code
+
+
+def _print_report_location(agent: Agent) -> None:
+    """Tell the operator where this run's report and audit log are."""
+    report = agent.evidence.report_path
+    if report is None:
+        print("No report was written for this run.", file=sys.stderr)
+        return
+    print(f"Report: {report}")
+    print(f"Audit log: {report.parent / 'audit.log'}")
 
 
 def _check_only(config_path: str, *, strict: bool) -> int:

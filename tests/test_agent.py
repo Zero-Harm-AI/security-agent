@@ -10,7 +10,7 @@ from security_agent import evidence as evidence_mod
 from security_agent.agent import Agent, main
 from security_agent.components.base import Finding
 from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, report_file
+from tests._helpers import fake_resolver, make_config, report_file, timestamped_reports
 
 
 def _agent(tmp_path, **kw) -> Agent:
@@ -133,3 +133,46 @@ def test_cli_dry_run(tmp_path, capsys, monkeypatch):
     path.write_text(VALID_YAML % (tmp_path / "ev"))
     assert main(["--config", str(path), "--dry-run"]) == 0
     assert "Preflight OK" in capsys.readouterr().out
+
+
+def _fake_run(self, now=None):
+    self.evidence.record(Finding("discovery", "staging.example.com", "Open port 22/tcp (ssh)", "lead"))
+    self.reporting.run([])
+    return []
+
+
+def test_cli_prints_report_and_audit_log_paths(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(agent_mod.Agent, "run", _fake_run)
+    monkeypatch.setattr(agent_mod.Agent, "preflight", lambda self, strict=False: ([], []))
+    path = tmp_path / "e.yaml"
+    path.write_text(VALID_YAML % (tmp_path / "ev"))
+    assert main(["--config", str(path)]) == 0
+    out = capsys.readouterr().out
+    report = report_file(tmp_path / "ev")
+    assert f"Report: {report}" in out
+    assert f"Audit log: {tmp_path / 'ev' / 'audit.log'}" in out
+
+
+def test_cli_evidence_dir_overrides_config(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(agent_mod.Agent, "run", _fake_run)
+    monkeypatch.setattr(agent_mod.Agent, "preflight", lambda self, strict=False: ([], []))
+    path = tmp_path / "e.yaml"
+    path.write_text(VALID_YAML % (tmp_path / "from-config"))
+    other = tmp_path / "from-cli"
+    assert main(["--config", str(path), "--evidence-dir", str(other)]) == 0
+    report = report_file(other)
+    assert report.exists() and (other / "audit.log").exists()
+    assert not (tmp_path / "from-config").exists()
+    assert f"Report: {report}" in capsys.readouterr().out
+    # A second run in the same folder is compared with the first.
+    assert main(["--config", str(path), "--evidence-dir", str(other)]) == 0
+    reports = timestamped_reports(other)
+    assert len(reports) == 2
+    assert json.loads(reports[-1].read_text())["comparison"]["compared"] is True
+
+
+def test_cli_rejects_empty_evidence_dir(tmp_path, capsys):
+    path = tmp_path / "e.yaml"
+    path.write_text(VALID_YAML % (tmp_path / "ev"))
+    assert main(["--config", str(path), "--evidence-dir", " "]) == 1
+    assert "Invalid --evidence-dir" in capsys.readouterr().err

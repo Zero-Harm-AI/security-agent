@@ -315,7 +315,8 @@ needs nobody at the terminal:
 ```
 
 Reports go to `evidence/lab-unattended/`, so each run is compared with the
-last unattended one. Every pre-approved step is logged in `audit.log` and
+last unattended one; the run prints the report's path when it ends, and
+`--evidence-dir <folder>` sends it somewhere else. Every pre-approved step is logged in `audit.log` and
 listed under `unattended_approvals.used` in the report. garak and promptfoo
 run as ordinary steps because the Ollama endpoint cannot take actions; against
 an endpoint with `can_take_actions: true` they always need a person. See

@@ -147,7 +147,18 @@ security-agent --config config/engagement.yaml --fail-on-new confirmed
 ```
 
 The report is written however the run ends, so the job can always archive
-the newest `report-*.json` and `audit.log`. Reports are kept until you delete
+the newest `report-*.json` and `audit.log`. The run's last lines name both:
+
+```text
+Report: evidence/report-20261218T170930Z.json
+Audit log: evidence/audit.log
+```
+
+The folder comes from `reporting.evidence_dir` in the config;
+`--evidence-dir <folder>` overrides it for one run, for example to give each
+pipeline or environment its own folder (and its own comparison history)
+without editing the config. The file name inside it is always
+`report-<UTC time>.json`. Reports are kept until you delete
 them; the comparison only needs the most recent one, so a job can prune older
 ones (or archive them elsewhere) as it sees fit. If the evidence folder is not
 kept between runs (a fresh CI workspace), restore the last report into it or
