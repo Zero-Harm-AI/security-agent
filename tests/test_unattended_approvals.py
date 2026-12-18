@@ -9,7 +9,7 @@ import pytest
 from security_agent.agent import Agent
 from security_agent.approval import HUMAN_ONLY_STEPS, UNATTENDED_STEPS, ActionRequest, ApprovalGate
 from security_agent.config import ConfigError, EngagementConfig
-from tests._helpers import fake_resolver, make_config, no_human
+from tests._helpers import fake_resolver, make_config, no_human, report_file
 
 
 class FakeScope:
@@ -169,6 +169,6 @@ def test_agent_wires_the_list_and_report_shows_it(tmp_path, monkeypatch):
     assert agent.approval.request(ActionRequest(
         "webapp", "staging.example.com", "attack", high_impact=True, permitted=True, step="zap_active_scan")) is True
     agent.reporting.run([])
-    report = json.loads((tmp_path / "evidence" / "report.json").read_text())
+    report = json.loads(report_file(tmp_path / "evidence").read_text())
     assert report["unattended_approvals"]["allowed"] == ["zap_active_scan"]
     assert [u["step"] for u in report["unattended_approvals"]["used"]] == ["zap_active_scan"]

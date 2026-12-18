@@ -38,7 +38,7 @@ from security_agent.config import (
     api_problems,
 )
 from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, make_deps
+from tests._helpers import fake_resolver, make_config, make_deps, report_file
 
 DOMAIN = "staging.example.com"
 STRONG_KEY = "k" * 48
@@ -416,7 +416,7 @@ def test_dns_answer_outside_scope_sends_nothing(tmp_path, server):
 def test_passwords_and_tokens_stay_out_of_report_and_log(tmp_path, server):
     comp, _ = _run(tmp_path, server)
     comp.evidence.write_report()
-    report = (tmp_path / "evidence" / "report.json").read_text()
+    report = report_file(tmp_path / "evidence").read_text()
     log = (tmp_path / "evidence" / "audit.log").read_text()
     tokens = [r["auth"][7:] for r in server.requests if r["auth"]]
     assert tokens

@@ -10,7 +10,7 @@ from security_agent import evidence as evidence_mod
 from security_agent.agent import Agent, main
 from security_agent.components.base import Finding
 from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config
+from tests._helpers import fake_resolver, make_config, report_file
 
 
 def _agent(tmp_path, **kw) -> Agent:
@@ -31,7 +31,7 @@ def test_run_completes_and_writes_report(tmp_path, monkeypatch):
     # Stubbed phases are skipped; reporting still writes a report.
     monkeypatch.setattr("sys.stdin", None)  # No human: discovery is denied.
     _agent(tmp_path).run()
-    report = tmp_path / "evidence" / "report.json"
+    report = report_file(tmp_path / "evidence")
     assert report.exists()
     assert "findings" in json.loads(report.read_text())
 
@@ -46,7 +46,7 @@ def test_run_aborts_outside_time_window_but_writes_report(tmp_path):
     a = _agent(tmp_path, time_windows=["2026-11-01T00:00Z/2026-11-03T00:00Z"])
     with pytest.raises(ScopeError):
         a.run(now=datetime(2026, 12, 1, tzinfo=timezone.utc))
-    assert (tmp_path / "evidence" / "report.json").exists()
+    assert report_file(tmp_path / "evidence").exists()
 
 
 def test_report_written_when_a_phase_hits_scope_error(tmp_path):
@@ -59,7 +59,7 @@ def test_report_written_when_a_phase_hits_scope_error(tmp_path):
     a.components[0].run = boom
     with pytest.raises(ScopeError):
         a.run()
-    report = json.loads((tmp_path / "evidence" / "report.json").read_text())
+    report = json.loads(report_file(tmp_path / "evidence").read_text())
     assert report["total"] == 1
 
 

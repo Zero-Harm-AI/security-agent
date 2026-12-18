@@ -217,14 +217,17 @@ If the config names no start URLs, APIs or AI surfaces, the phase is skipped.
 ### Phase 4: Reporting (`components/reporting.py`)
 
 **Always runs**, even if an earlier phase failed or the run was stopped, so
-evidence is never lost. It writes `report.json` in the evidence folder:
+evidence is never lost. Each run writes a new report in the evidence folder,
+named for the UTC time it was written (`report-20261218T170930Z.json`), so
+earlier reports are never overwritten. The report holds:
 
 - findings grouped as confirmed, lead and inconclusive;
 - a taxonomy index that groups findings by standard risk lists: OWASP Top 10
   for LLM apps, OWASP Agentic Top 10, MITRE ATLAS, OWASP API Security Top 10
   (2023) and OWASP Top 10 (2025);
 - whether content scanning for secrets was on;
-- a comparison with the previous report (or `--baseline`): each finding has a
+- a comparison with the most recent earlier report in the folder (or
+  `--baseline`): each finding has a
   stable `fingerprint` and is marked `new` or `still_present`, and earlier
   findings that are gone are listed as `fixed` (or `not_rechecked` when their
   phase produced nothing this time);

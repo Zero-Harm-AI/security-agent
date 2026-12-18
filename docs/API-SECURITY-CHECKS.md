@@ -27,7 +27,7 @@ Code: `components/api_auth.py` (the agent's own checks),
 | Schemathesis | Fuzzes the operations in `openapi_spec` and runs its checks (server errors, schema conformance, `ignored_auth`, ...). One finding per operation with failures. | lead | by check: auth not enforced `OWASP-API02`; server error `OWASP-API08`, `OWASP-A10`; BOLA and use after free `OWASP-API01` |
 | ZAP API scan | ZAP imports `openapi_spec` and runs its injection and XSS rules against the operations. One finding per alert type. | lead (or ZAP's own "Confirmed") | `OWASP-A05` for injection and XSS CWEs |
 
-`report.json` indexes the tagged findings under `taxonomy`. The tags are the
+The report (`report-<UTC time>.json`) indexes the tagged findings under `taxonomy`. The tags are the
 OWASP API Security Top 10 2023 (`OWASP-API01` .. `OWASP-API10`, also written
 `API1:2023`) and the OWASP Top 10:2025 for web applications (`OWASP-A01` ..
 `OWASP-A10`, also written `A05:2025`).

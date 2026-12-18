@@ -150,7 +150,7 @@ security-agent --config config/engagement.yaml --strict
 security-agent --config config/engagement.yaml
 
 # Unattended run for CI/cron: exit 3 if there are new confirmed findings
-# (compared with the previous report.json, or --baseline <report.json>):
+# (compared with the most recent earlier report-<UTC time>.json, or --baseline <report>):
 security-agent --config config/engagement.yaml --fail-on-new confirmed
 
 # Full run with a live status page in the browser:
@@ -210,8 +210,9 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   runs only when `active_scanning` is permitted or a human approves it. The raw
   XML is saved under `<evidence_dir>/artifacts/` and parsed into one summary
   finding plus one `lead` per open port.
-- **reporting** — serializes every collected finding to
-  `<evidence_dir>/report.json`, grouping by confidence
+- **reporting** — serializes every collected finding to a new
+  `<evidence_dir>/report-<UTC time>.json` per run (for example
+  `report-20261218T170930Z.json`; earlier reports are kept), grouping by confidence
   (confirmed / lead / inconclusive) and redacting in two layers: (1) values
   under a sensitive-looking key (`password`, `access_token`, `Set-Cookie`,
   `x-api-key`, ...) are masked outright, and (2) free-text values (scan output,
@@ -223,12 +224,12 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   alone; names it finds with a title or a label ("Dr. Jane Doe", "Contact: Jane
   Doe") still are. The same scanning is applied to `audit.log`. If the
   library cannot be imported, preflight refuses to run unless
-  `reporting.allow_unscanned_report: true`, and `report.json` then records
+  `reporting.allow_unscanned_report: true`, and the report then records
   `"content_scanning": false`. Report and artifacts are written owner-only.
   Findings may carry an optional `taxonomy` list of risk IDs (OWASP LLM
   Top 10 `OWASP-LLM01`, OWASP Agentic Top 10 `ASI01`, MITRE ATLAS
   `AML.T0051`, OWASP API Security Top 10 2023 `OWASP-API01`, OWASP
-  Top 10:2025 `OWASP-A05`); `report.json` indexes tagged findings by ID under `taxonomy`,
+  Top 10:2025 `OWASP-A05`); the report indexes tagged findings by ID under `taxonomy`,
   with each ID's framework and name. Unknown IDs are kept as given.
 - **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
@@ -253,8 +254,9 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
 - There is no automation phase. Scheduling and alerting are left to whoever
   deploys the agent; see [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
-- **reporting** also compares the run with the previous `report.json` (kept as
-  `report.previous.json`) or `--baseline`: findings get a stable
+- **reporting** also compares the run with the most recent earlier
+  `report-<UTC time>.json` in the evidence directory (or a `report.json` left by
+  an older version) or `--baseline`: findings get a stable
   `fingerprint` and a `new` / `still_present` status, and the `comparison`
   section lists new, fixed and not-rechecked findings. `--fail-on-new <level>`
   exits with code 3 when there are new findings at that confidence or above.
@@ -267,7 +269,7 @@ have authorized. With no terminal to ask, the gate denies. The exception is a
 high-impact step the engagement names in `unattended_approvals` (for example
 `[zap_active_scan, api_mass_assignment]`): it runs without a prompt, but only
 with its standing permission, in-scope targets and inside the time window.
-Each use is listed in `report.json`. LLM endpoints with `can_take_actions:
+Each use is listed in the report. LLM endpoints with `can_take_actions:
 true` can never be listed. See [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
 Every decision is written to `<evidence_dir>/audit.log`.
 

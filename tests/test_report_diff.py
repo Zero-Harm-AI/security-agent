@@ -1,8 +1,10 @@
-"""Comparing a run with an earlier report.json (new / still present / fixed)."""
+"""Timestamped reports, and comparing a run with an earlier report (new / still present / fixed)."""
 
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -10,7 +12,14 @@ from security_agent import agent as agent_mod
 from security_agent.agent import EXIT_NEW_FINDINGS, main
 from security_agent.components.base import Finding
 from security_agent.evidence import EvidenceStore
-from security_agent.report_diff import fingerprint, new_at_or_above, normalize_title
+from security_agent.report_diff import (
+    fingerprint,
+    latest_report,
+    new_at_or_above,
+    normalize_title,
+    report_filename,
+    timestamped_reports,
+)
 
 T = "staging.example.com"
 
@@ -60,7 +69,9 @@ def test_second_run_marks_new_still_present_and_fixed(tmp_path):
                    Finding("discovery", T, "Open port 10.0.5.10:8080/tcp (http)", "confirmed"))
     report = _report(store)
     cmp_ = report["comparison"]
-    assert cmp_["compared"] and cmp_["baseline"].endswith("report.previous.json")
+    first, second = timestamped_reports(tmp_path / "ev")
+    assert cmp_["compared"] and cmp_["baseline"] == str(first)
+    assert json.loads(second.read_text()) == report
     assert cmp_["counts"] == {"new": 1, "still_present": 1, "fixed": 1, "not_rechecked": 1}
     assert [r["title"] for r in cmp_["new"]] == ["Open port 10.0.5.10:8080/tcp (http)"]
     assert [r["title"] for r in cmp_["fixed"]] == ["Open port 10.0.5.10:23/tcp (telnet)"]
@@ -69,7 +80,6 @@ def test_second_run_marks_new_still_present_and_fixed(tmp_path):
     statuses = {r["title"]: r["status"] for g in report["findings"].values() for r in g}
     assert statuses == {"Open port 10.0.5.10:22/tcp (ssh)": "still_present",
                         "Open port 10.0.5.10:8080/tcp (http)": "new"}
-    assert (tmp_path / "ev" / "report.previous.json").exists()
     assert [r["title"] for r in new_at_or_above(cmp_, "confirmed")] == ["Open port 10.0.5.10:8080/tcp (http)"]
     assert new_at_or_above(cmp_, "lead") == new_at_or_above(cmp_, "confirmed")
 
@@ -82,6 +92,75 @@ def test_explicit_baseline(tmp_path):
     assert report["comparison"]["baseline"] == str(base)
     assert not (tmp_path / "ev" / "report.previous.json").exists()
 
+
+def test_report_file_name_has_the_utc_timestamp(tmp_path):
+    store = _store(tmp_path, Finding("discovery", T, "x"))
+    path = store.write_report()
+    assert path == store.report_path
+    assert re.fullmatch(r"report-\d{8}T\d{6}Z(-\d+)?\.json", path.name)
+    generated = datetime.fromisoformat(json.loads(path.read_text())["generated_at"])
+    assert path.name.startswith(f"report-{generated.strftime('%Y%m%dT%H%M%SZ')}")
+    assert not (tmp_path / "ev" / "report.json").exists()
+
+
+def test_report_filename_converts_to_utc():
+    when = datetime(2026, 12, 18, 9, 5, 7, tzinfo=timezone(timedelta(hours=-8)))
+    assert report_filename(when) == "report-20261218T170507Z.json"
+    assert report_filename(when, 2) == "report-20261218T170507Z-2.json"
+
+
+def test_runs_never_overwrite_earlier_reports(tmp_path):
+    paths = [_store(tmp_path, Finding("discovery", T, f"run {i}")).write_report() for i in range(3)]
+    assert len(set(paths)) == 3 and all(p.exists() for p in paths)
+    assert timestamped_reports(tmp_path / "ev") == paths
+
+
+def test_latest_report_orders_by_timestamp_then_suffix(tmp_path):
+    for name in ("report-20261217T235959Z.json", "report-20261218T170507Z.json",
+                 "report-20261218T170507Z-2.json", "report-20261218T170507Z-10.json",
+                 "report.json", "report-latest.json", "notes.txt"):
+        (tmp_path / name).write_text("{}")
+    (tmp_path / "report-20991231T000000Z.json").mkdir()  # not a file
+    assert [p.name for p in timestamped_reports(tmp_path)] == [
+        "report-20261217T235959Z.json", "report-20261218T170507Z.json",
+        "report-20261218T170507Z-2.json", "report-20261218T170507Z-10.json"]
+    assert latest_report(tmp_path).name == "report-20261218T170507Z-10.json"
+    assert latest_report(tmp_path / "missing") is None
+
+
+def test_compares_with_the_most_recent_earlier_report(tmp_path):
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    old = {"findings": {"lead": [{"phase": "discovery", "target": T, "title": "old"}]}}
+    recent = {"findings": {"lead": [{"phase": "discovery", "target": T, "title": "recent"}]}}
+    (ev / "report-20261201T000000Z.json").write_text(json.dumps(old))
+    (ev / "report-20261215T000000Z.json").write_text(json.dumps(recent))
+    report = _report(_store(tmp_path, Finding("discovery", T, "recent")))
+    assert report["comparison"]["baseline"] == str(ev / "report-20261215T000000Z.json")
+    assert report["comparison"]["counts"] == {"new": 0, "still_present": 1, "fixed": 0, "not_rechecked": 0}
+
+
+def test_legacy_report_json_is_the_baseline_after_upgrading(tmp_path):
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    (ev / "report.json").write_text(json.dumps({"findings": {"lead": [
+        {"phase": "discovery", "target": T, "title": "x"}]}}))
+    report = _report(_store(tmp_path, Finding("discovery", T, "x")))
+    assert report["comparison"]["baseline"] == str(ev / "report.json")
+    assert report["comparison"]["counts"]["still_present"] == 1
+    # The next run compares with the new timestamped report, not report.json.
+    report = _report(_store(tmp_path, Finding("discovery", T, "y")))
+    assert report["comparison"]["baseline"] == str(timestamped_reports(ev)[0])
+
+
+def test_unreadable_latest_report_is_reported_not_fatal(tmp_path):
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    (ev / "report-20261215T000000Z.json").write_text("{nope")
+    report = _report(_store(tmp_path, Finding("discovery", T, "x")))
+    cmp_ = report["comparison"]
+    assert cmp_["compared"] is False
+    assert cmp_["reason"].startswith("report-20261215T000000Z.json could not be read")
 
 @pytest.mark.parametrize(("content", "reason"), [(None, "not found"), ("{nope", "could not be read"),
                                                  ("[]", "not a security-agent report")])

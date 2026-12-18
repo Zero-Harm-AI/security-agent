@@ -10,7 +10,8 @@ evidence gathered before an abort is never lost.
 
 Scheduling unattended runs (cron, CI, Kubernetes) and alerting are left to
 whoever deploys the agent. It supports them with one command, exit codes, a
-stable report.json, and a comparison with the previous report:
+a timestamped report per run (``report-<UTC time>.json``), and a comparison
+with the most recent earlier report:
 
 - 0: the run completed (and, with ``--fail-on-new``, found nothing new)
 - 1: refused by preflight, or aborted (scope or time window)
@@ -242,8 +243,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         metavar="REPORT",
-        help="Compare findings with this earlier report.json instead of the previous "
-             "report in the evidence directory.",
+        help="Compare findings with this earlier report instead of the most recent "
+             "report-<UTC time>.json in the evidence directory.",
     )
     parser.add_argument(
         "--fail-on-new",

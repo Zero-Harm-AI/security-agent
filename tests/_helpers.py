@@ -6,7 +6,15 @@ from security_agent.approval import ApprovalGate
 from security_agent.audit import build_logger
 from security_agent.config import EngagementConfig, Permissions, Scope
 from security_agent.evidence import EvidenceStore
+from security_agent.report_diff import timestamped_reports
 from security_agent.scope import ScopeGuard
+
+
+def report_file(evidence_dir):
+    """The newest timestamped report in ``evidence_dir`` (fails if there is none)."""
+    reports = timestamped_reports(evidence_dir)
+    assert reports, f"no report-<time>.json in {evidence_dir}"
+    return reports[-1]
 
 
 def no_human(_banner: str) -> None:

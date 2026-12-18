@@ -8,7 +8,8 @@ unattended instead:
 
 - one command: `security-agent --config engagement.yaml`;
 - clear exit codes (below);
-- a stable, redacted `report.json`, compared with the previous run's report;
+- a redacted report per run, `report-<UTC time>.json`, compared with the
+  previous run's report;
 - a list of high-impact steps the engagement pre-approves, so they can run
   with nobody at the terminal.
 
@@ -44,7 +45,7 @@ scoped proxy, and for login attacks the named accounts and the lockout
 threshold.
 
 Every use is written to `audit.log` (`approval: APPROVED ... (pre-approved in
-unattended_approvals (<step>))`) and listed in `report.json`:
+unattended_approvals (<step>))`) and listed in the report:
 
 ```json
 "unattended_approvals": {
@@ -99,19 +100,23 @@ reach systems outside the engagement. Someone has to watch those runs.
 
 ## Comparing with the previous report
 
-Every finding in `report.json` has a `fingerprint`: a hash of its phase,
+Every finding in the report has a `fingerprint`: a hash of its phase,
 target and title, with run-to-run counts taken out of the title ("3 of 12
 response(s) failed" and "5 URL(s)" compare equal to "0 of 40 response(s)
 failed" and "1 URL(s)"). Port numbers, rule IDs and names are kept.
 
-The reporting phase compares the run with the `report.json` already in the
-evidence folder (kept as `report.previous.json`), or with `--baseline
-<path>`. Each finding gets `"status": "new"` or `"still_present"`, and the
+Each run writes a new report named for the UTC time it was written, for
+example `evidence/report-20261218T170930Z.json`; earlier reports are never
+overwritten (two runs that finish in the same second get `-1`, `-2`, ...
+suffixes). The reporting phase compares the run with the most recent earlier
+`report-<UTC time>.json` in the evidence folder, or with `--baseline <path>`.
+If the folder only has a `report.json` from a version that did not timestamp
+reports, that file is the baseline for the first run after upgrading. Each finding gets `"status": "new"` or `"still_present"`, and the
 report has a `comparison` section:
 
 ```json
 "comparison": {
-  "baseline": "evidence/report.previous.json",
+  "baseline": "evidence/report-20261217T170512Z.json",
   "compared": true,
   "counts": {"new": 1, "still_present": 7, "fixed": 2, "not_rechecked": 3},
   "new": [{"fingerprint": "...", "phase": "discovery", "target": "...", "title": "...", "confidence": "lead"}],
@@ -142,4 +147,8 @@ security-agent --config config/engagement.yaml --fail-on-new confirmed
 ```
 
 The report is written however the run ends, so the job can always archive
-`report.json` and `audit.log`.
+the newest `report-*.json` and `audit.log`. Reports are kept until you delete
+them; the comparison only needs the most recent one, so a job can prune older
+ones (or archive them elsewhere) as it sees fit. If the evidence folder is not
+kept between runs (a fresh CI workspace), restore the last report into it or
+pass it with `--baseline`, or every run is a first run.

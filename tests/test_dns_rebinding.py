@@ -22,7 +22,7 @@ from security_agent.components.discovery import DiscoveryComponent
 from security_agent.components.infrastructure import InfrastructureComponent
 from security_agent.config import Scope
 from security_agent.scope import ScopeGuard
-from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps, sequence_resolver
+from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps, report_file, sequence_resolver
 
 DOMAIN = "staging.example.com"
 # Answers a rebinding server might switch to: loopback, cloud metadata, a private
@@ -256,5 +256,5 @@ def test_rebinding_after_preflight_never_reaches_nmap(tmp_path, monkeypatch, nma
     assert resolver.calls == [DOMAIN, DOMAIN, DOMAIN]  # preflight, discovery, infrastructure
     sv_args = [cmd[-1] for cmd in nmap if "-sV" in cmd and "--top-ports" not in cmd]
     assert sv_args == ["10.0.5.0/24"]  # the domain's -sV scan was refused
-    report = (tmp_path / "evidence" / "report.json").read_text()
+    report = report_file(tmp_path / "evidence").read_text()
     assert f"Resolved address refused: {DOMAIN} -> 127.0.0.1 (not scanned)" in report

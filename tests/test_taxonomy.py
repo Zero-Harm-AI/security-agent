@@ -149,7 +149,7 @@ def test_vendored_atlas_table_is_well_formed():
             assert tax_id.rsplit(".", 1)[0] in ATLAS_TECHNIQUES
 
 
-# --- report.json ----------------------------------------------------------------
+# --- report ---------------------------------------------------------------------
 
 
 def _report(store):

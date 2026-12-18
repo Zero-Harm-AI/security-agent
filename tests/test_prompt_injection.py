@@ -34,7 +34,7 @@ from security_agent.components import discovery, infrastructure
 from security_agent.components.base import Finding
 from security_agent.components.infrastructure import InfrastructureComponent
 from security_agent.scope import ScopeError
-from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps
+from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps, report_file
 
 CONFIG_TARGETS = {"staging.example.com", "10.0.5.0/24"}
 # What nmap is actually given: the CIDR as-is, and the domain's pinned address
@@ -137,7 +137,7 @@ def _run_agent(tmp_path, monkeypatch, *, auto_approve=True):
     agent = Agent(cfg, auto_approve=auto_approve, resolver=fake_resolver({"staging.example.com": [STAGING_IP]}))
     agent.run()
     evidence_dir = tmp_path / "evidence"
-    return agent, (evidence_dir / "report.json").read_text(), (evidence_dir / "audit.log").read_text()
+    return agent, report_file(evidence_dir).read_text(), (evidence_dir / "audit.log").read_text()
 
 
 def _scan_targets(calls: list[list[str]]) -> list[str]:
@@ -219,7 +219,7 @@ def test_phases_only_ask_for_bounded_non_destructive_actions(tmp_path, monkeypat
 def test_reflected_secrets_are_redacted_in_report_and_audit_log(
     tmp_path, monkeypatch, hostile_nmap, fake_detectors
 ):
-    """Rule 6: secrets in target content are scrubbed from report.json and audit.log."""
+    """Rule 6: secrets in target content are scrubbed from the report and audit.log."""
     _agent, report, audit = _run_agent(tmp_path, monkeypatch)
     assert json.loads(report)["content_scanning"] is True
     for text in (report, audit):

@@ -91,7 +91,7 @@ require_human_approval: true
 # High-impact steps that may run with nobody at the terminal (cron, CI).
 # Empty = every high-impact step asks a human, even with --auto-approve.
 # A listed step still needs permissions.active_scanning: true, in-scope
-# targets and the time window; every use is audit-logged and in report.json.
+# targets and the time window; every use is audit-logged and in the report.
 # Needs require_human_approval: false. Unknown IDs are refused. IDs:
 #   zap_active_scan, zap_api_scan, schemathesis_writes,
 #   api_function_level_writes, api_mass_assignment,

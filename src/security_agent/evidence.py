@@ -20,14 +20,16 @@ reporting phase. Redaction has two layers:
 
 If the detector library cannot be imported, layer 2 is unavailable. The agent's
 preflight refuses to run in that state unless the engagement sets
-``reporting.allow_unscanned_report: true``, and ``report.json`` records
+``reporting.allow_unscanned_report: true``, and the report records
 ``"content_scanning": false``.
 
-``report.json`` groups findings by confidence and also indexes them by AI risk
-taxonomy ID (``Finding.taxonomy``; see ``security_agent.taxonomy``). Each
-finding carries a stable ``fingerprint``, and the report compares the run with
-the previous ``report.json`` (kept as ``report.previous.json``) or a given
-baseline: see ``security_agent.report_diff``. It also lists the high-impact
+Each run writes a new report named for the UTC time it was written,
+``report-<YYYYMMDDTHHMMSSZ>.json``; earlier reports are kept. The report groups
+findings by confidence and also indexes them by AI risk taxonomy ID
+(``Finding.taxonomy``; see ``security_agent.taxonomy``). Each finding carries a
+stable ``fingerprint``, and the report compares the run with the most recent
+earlier report in the evidence directory or a given baseline: see
+``security_agent.report_diff``. It also lists the high-impact
 steps the engagement pre-approved (``unattended_approvals``) and every time
 one was used without a human prompt.
 
@@ -47,7 +49,7 @@ from logging import Logger
 from pathlib import Path
 from typing import Any
 
-from .report_diff import compare, fingerprint, load_baseline
+from .report_diff import compare, fingerprint, latest_report, load_baseline, report_filename
 from .taxonomy import describe, framework_of
 
 # --- Optional content-scanning backend: zero-harm-ai-detectors ---------------
@@ -112,6 +114,8 @@ class EvidenceStore:
         self._unattended_used: list[dict[str, Any]] = []
         #: Comparison section of the last report written (see report_diff).
         self.comparison: dict[str, Any] | None = None
+        #: Path of the report the last write_report() call wrote.
+        self.report_path: Path | None = None
 
     @property
     def directory(self) -> Path:
@@ -192,27 +196,28 @@ class EvidenceStore:
         baseline: str | Path | None = None,
         unattended_allowed: list[str] | tuple[str, ...] = (),
     ) -> Path:
-        """Write findings to <evidence_dir>/report.json and return its path.
+        """Write findings to a new <evidence_dir>/report-<UTC time>.json and return its path.
 
         The findings are compared with ``baseline`` when given, otherwise with
-        the report.json this directory already holds, which is kept as
-        report.previous.json. The result is also on ``self.comparison``.
+        the most recent earlier report in the evidence directory. Earlier
+        reports are never overwritten. The result is also on ``self.comparison``
+        and the path on ``self.report_path``.
         """
         self._dir.mkdir(parents=True, exist_ok=True)
-        path = self._dir / "report.json"
+        now = datetime.now(timezone.utc)
         baseline_path: Path | None
         if baseline is not None:
             baseline_path = Path(baseline)
             previous, problem = load_baseline(baseline_path)
         else:
-            previous, problem = load_baseline(path)
-            baseline_path = None
-            if previous is not None:
-                baseline_path = self._dir / "report.previous.json"
-                _write_private(baseline_path, path.read_text(encoding="utf-8"))
-            elif problem == "not found":
-                problem = "no earlier report"
-        if previous is None and problem and baseline is not None and self._logger:
+            baseline_path = latest_report(self._dir)
+            if baseline_path is None:
+                previous, problem = None, "no earlier report"
+            else:
+                previous, problem = load_baseline(baseline_path)
+                if previous is None:
+                    problem = f"{baseline_path.name} {problem}"
+        if previous is None and problem and baseline_path is not None and self._logger:
             self._logger.warning("reporting: baseline %s %s; not compared", baseline_path, problem)
         records = self.to_dicts()
         for r in records:
@@ -222,7 +227,7 @@ class EvidenceStore:
         for r in records:
             by_confidence.setdefault(r.get("confidence", "lead"), []).append(r)
         report = {
-            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "generated_at": now.isoformat(timespec="seconds"),
             "total": len(records),
             "counts": {k: len(v) for k, v in by_confidence.items()},
             "content_scanning": self.content_scanning_enabled,
@@ -234,12 +239,13 @@ class EvidenceStore:
                 "used": self._redact_value(self._unattended_used),
             },
         }
-        _write_private(path, json.dumps(report, indent=2, sort_keys=True, default=str))
+        path = _write_new_report(self._dir, now, json.dumps(report, indent=2, sort_keys=True, default=str))
+        self.report_path = path
         return path
 
 
 def group_by_taxonomy(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Index redacted finding records by taxonomy ID for ``report.json``.
+    """Index redacted finding records by taxonomy ID for the report.
 
     Each entry names the framework and (when known) the risk, and lists a short
     reference to every finding tagged with it. A finding with several IDs
@@ -257,6 +263,25 @@ def group_by_taxonomy(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]
     for group in groups.values():
         group["count"] = len(group["findings"])
     return dict(sorted(groups.items()))
+
+
+def _write_new_report(directory: Path, when: datetime, content: str) -> Path:
+    """Write a report to a file that did not exist yet, named for ``when``.
+
+    Two runs finishing in the same second get ``-1``, ``-2``, ... suffixes, so
+    no report is ever overwritten.
+    """
+    seq = 0
+    while True:
+        path = directory / report_filename(when, seq)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            seq += 1
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return path
 
 
 def _write_private(path: Path, content: str) -> None:

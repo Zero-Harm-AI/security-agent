@@ -303,20 +303,31 @@ even with `--auto-approve`. Answering no skips that step and
 records it. Don't use `--auto-approve` for the first run; reading the
 prompts is part of checking that the guardrails behave.
 
-To try an unattended run later, uncomment `unattended_approvals` (and set
-`require_human_approval: false`) in `config/engagement.lab.yaml`, then run
-with `--auto-approve` and no terminal, for example `security-agent --config
-config/engagement.lab.yaml --auto-approve < /dev/null`. The listed steps run
-and appear under `unattended_approvals.used` in `report.json`; the rest are
-denied. garak and promptfoo against an endpoint with `can_take_actions: true`
-can never be listed. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
+For an unattended run, use `config/engagement.lab.unattended.yaml`: the same
+lab with `permissions.active_scanning: true`, `require_human_approval: false`
+and the five high-impact steps the lab uses listed in `unattended_approvals`
+(both ZAP scans, mass assignment, password guessing, the lockout probe). It
+needs nobody at the terminal:
+
+```bash
+.venv/bin/security-agent --config config/engagement.lab.unattended.yaml --dry-run
+.venv/bin/security-agent --config config/engagement.lab.unattended.yaml < /dev/null
+```
+
+Reports go to `evidence/lab-unattended/`, so each run is compared with the
+last unattended one. Every pre-approved step is logged in `audit.log` and
+listed under `unattended_approvals.used` in the report. garak and promptfoo
+run as ordinary steps because the Ollama endpoint cannot take actions; against
+an endpoint with `can_take_actions: true` they always need a person. See
+[`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 
 When the run ends the status page stays up until you press Ctrl-C.
 
 ## 4. What to expect
 
-Everything lands in `evidence/lab/` (git-ignored): `report.json` with the
-redacted findings, `audit.log`, and raw tool output under `artifacts/`.
+Everything lands in `evidence/lab/` (git-ignored): a new
+`report-<UTC time>.json` per run with the redacted findings (compared with the
+run before it), `audit.log`, and raw tool output under `artifacts/`.
 
 - **Discovery and infrastructure.** nmap scans the top 100 TCP ports on
   127.0.0.1. Port 3000 (Juice Shop) is in that list. Ollama's 11434 and the

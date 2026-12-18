@@ -5,7 +5,8 @@ earlier phases into a redacted report under the engagement's evidence
 directory, separating confirmed findings from leads and inconclusive results.
 The orchestrator runs it even when an earlier phase aborts the run.
 
-It also compares the run with the previous report (or ``--baseline``) so a
+Each run writes a new ``report-<UTC time>.json``; earlier reports are kept.
+It also compares the run with the most recent earlier one (or ``--baseline``) so a
 scheduled run can alert only on new findings; see ``security_agent.report_diff``.
 """
 
@@ -18,8 +19,8 @@ from .base import Component, Finding
 
 class ReportingComponent(Component):
     phase = "reporting"
-    #: Earlier report.json to compare with; None means the previous one in the
-    #: evidence directory. Set by the orchestrator from ``--baseline``.
+    #: Earlier report to compare with; None means the most recent timestamped
+    #: report in the evidence directory. Set by the orchestrator from ``--baseline``.
     baseline: str | Path | None = None
 
     def run(self, targets: list[str]) -> list[Finding]:

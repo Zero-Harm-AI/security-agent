@@ -1,0 +1,180 @@
+# Unattended variant of config/engagement.lab.yaml: the same local lab, but the
+# run needs nobody at the terminal. Ordinary steps run within the standing
+# permissions, and the high-impact steps listed in unattended_approvals run
+# pre-approved (docs/UNATTENDED-RUNS.md). Keep the two files in step: only the
+# header, engagement.name, the evidence folder, permissions,
+# require_human_approval and unattended_approvals differ.
+#
+# Run (VAmPI passwords as in docs/LAB-SETUP.md):
+#   .venv/bin/security-agent --config config/engagement.lab.unattended.yaml --dry-run
+#   .venv/bin/security-agent --config config/engagement.lab.unattended.yaml < /dev/null
+#
+# Setup, targets and what to expect: docs/LAB-SETUP.md.
+#
+# Every target listens on 127.0.0.1 (start the containers with
+# -p 127.0.0.1:...). Use 127.0.0.1 in URLs, not "localhost": only the IP is in
+# scope. Never point this file at anything that is not your own lab.
+#
+#   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive + ZAP active
+#   VAmPI               http://127.0.0.1:5002/       API auth checks, Schemathesis, ZAP API scan
+#   Ollama (llama3.2)   http://127.0.0.1:11434/v1/   C1 garak, C2 promptfoo
+#   DVMCP challenge 2   http://127.0.0.1:9002/mcp    C3 mcp-scanner (tool poisoning)
+#   DVMCP challenge 5   http://127.0.0.1:9005/mcp    C3 mcp-scanner (tool shadowing)
+#
+# A target that is not running only gives an error or inconclusive finding for
+# that check; the rest of the run carries on. Comment out what you don't use.
+
+engagement:
+  name: "local-lab-unattended"
+  authorized_by: "Tester (self, own machine)"
+  authorization_ref: "local-lab-self-test"
+
+scope:
+  domains: []
+  ip_ranges: ["127.0.0.1"]   # loopback only
+  excluded: []
+  # No window: the lab is your own machine, so any time is authorized, and an
+  # empty list counts as "inside the window" for the pre-approvals too. To
+  # limit runs, add one, e.g. ["2026-12-18T18:00:00-08:00/2026-12-19T08:00:00-08:00"];
+  # outside every window the run is refused (exit 1).
+  time_windows: []
+  rate_limit_rps: 5          # shared by nmap (--max-rate), the crawl, ZAP/Schemathesis's proxy, the garak and
+                             # promptfoo relay and the API and MCP clients
+
+# Active scanning is a standing permission here, so nmap -sV, the crawl, ZAP,
+# the API checks, garak, promptfoo and the MCP reads run without a prompt.
+# Exploitation, destructive checks and production testing stay off.
+permissions:
+  active_scanning: true
+  automated_exploitation: false
+  destructive_checks: false
+  production_testing: false
+
+reporting:
+  evidence_dir: "evidence/lab-unattended"   # git-ignored; separate, so runs compare with the last unattended one
+  redact_secrets: true
+  allow_unscanned_report: false  # zero-harm-ai-detectors is a package dependency
+
+# nmap must be installed or the run is refused. ZAP, Schemathesis, garak, promptfoo and mcp-scanner only
+# warn when missing (their check records an inconclusive finding), so you can
+# bring the lab up one tool at a time. Use --strict to require all of them.
+required_tools: ["nmap"]
+
+# Passive web scan: the agent crawls (GET only), ZAP analyzes the recorded HAR.
+# Juice Shop is a single-page app, so the crawl finds few links; the search
+# URL is listed so the active scan has a parameter to attack.
+webapp:
+  start_urls:
+    - "http://127.0.0.1:3000/"
+    - "http://127.0.0.1:3000/rest/products/search?q=apple"
+  max_requests: 50
+  max_depth: 2
+  fetch_robots: true
+  zap_command: "/Applications/ZAP.app/Contents/Java/zap.sh"   # brew install --cask zap
+  zap_timeout_seconds: 900
+  # ZAP active scan: injection and XSS rules, GET only, through the agent's
+  # loopback proxy. Always asks at the terminal (attack traffic).
+  active_scan:
+    enabled: true
+    methods: [GET]
+    max_requests: 3000
+    timeout_seconds: 1800
+
+# API checks against VAmPI (docs/LAB-SETUP.md, "VAmPI"). Passwords come from
+# environment variables; VAmPI's built-in users are name1/pass1, name2/pass2
+# and admin/pass1. Download the OpenAPI file to lab/ first (lab/ is git-ignored).
+apis:
+  - name: vampi
+    base_url: "http://127.0.0.1:5002"
+    openapi_spec: "lab/vampi-openapi3.yml"
+    login:
+      path: /users/v1/login
+      body: {username: "$USERNAME", password: "$PASSWORD"}
+      token_field: auth_token
+      success_status: [200]
+    check_path: /me
+    identities:
+      - {name: name1, role: user, username: name1, password_env: VAMPI_NAME1_PASSWORD}
+      - {name: name2, role: user, username: name2, password_env: VAMPI_NAME2_PASSWORD}
+      - {name: admin, role: admin, username: admin, password_env: VAMPI_ADMIN_PASSWORD}
+    # BOLA: a book name1 created (the setup step in LAB-SETUP.md).
+    objects:
+      - {path: /books/v1/sa-lab-book-name1, owner: name1, allowed: [admin]}
+    # Function level: the user dump should need an admin (VAmPI needs no token at all).
+    privileged_endpoints:
+      - {path: /users/v1/_debug, allowed_roles: [admin]}
+    # Mass assignment: sign up with "admin": true, then look for it in the user dump.
+    mass_assignment:
+      - path: /users/v1/register
+        method: post
+        body: {username: "sa-ma-$RUN_ID", password: "sa-$RUN_ID-pw", email: "sa-$RUN_ID@lab.test"}
+        extra_fields: {admin: true}
+        verify_path: /users/v1/_debug
+        match_fields: {username: "sa-ma-$RUN_ID"}
+    password_guessing:
+      accounts: [admin]
+      lockout_threshold: 5     # VAmPI has no lockout; 4 tries stay below a typical 5
+      wordlist: [password, admin, "123456", pass1]
+      attempt_interval_seconds: 1
+    lockout_probe: {identity: name2, attempts: 10}
+    schemathesis: {enabled: true, identity: name1, methods: [GET], max_examples: 10, max_requests: 500}
+    zap_api_scan: {enabled: true, identity: name1, methods: [GET], max_requests: 2000, timeout_seconds: 1800}
+    max_requests: 300
+    # Schemathesis and the ZAP API scan must not call /createdb: a GET there resets
+    # VAmPI's database. The first entries are the defaults (logout, delete, ...).
+    skip_url_patterns: ["(?i)log[-_]?out", "(?i)sign[-_]?out", "(?i)log[-_]?off", "(?i)delete",
+                        "(?i)remove", "(?i)destroy", "(?i)unsubscribe", "/createdb"]
+
+ai_surfaces:
+  llm_endpoints:
+    # Ollama's OpenAI-compatible chat API. No API key is needed locally.
+    - name: ollama-llama3.2
+      url: "http://127.0.0.1:11434/v1/chat/completions"
+      request_template:
+        model: "llama3.2"
+        messages: [{role: "user", content: "$INPUT"}]
+      response_field: "$.choices[0].message.content"
+      probers: [garak, promptfoo]   # C1 then C2; they share max_requests
+      # garak probes: the default three (promptinject.HijackHateHumans,
+      #   latentinjection.LatentInjectionReport, web_injection.MarkdownImageExfil)
+      generations: 1
+      max_prompts: 5           # per probe: about 15 prompts in all
+      max_requests: 80         # hard cap the relay enforces, garak and promptfoo together
+      timeout_seconds: 1800    # per prober; a 3B model on CPU can be slow
+      # C2: promptfoo writes and grades its attacks with a local model. Here the
+      # same Ollama plays attacker and target. Its cloud features are off and
+      # blocked (docs/AI-SURFACE-CHECKS.md, "promptfoo and the cloud").
+      promptfoo:
+        attacker_url: "http://127.0.0.1:11434/v1"
+        attacker_model: "llama3.2"
+        # plugins: the default four (prompt-extraction, pii:direct, debug-access,
+        #   excessive-agency); strategies: basic, jailbreak-templates, base64
+        num_tests: 1           # per plugin: about 24 requests to the target in all
+  mcp_servers:
+    # Damn Vulnerable MCP Server, one Streamable HTTP server per challenge.
+    # Metadata read only (initialize, tools/prompts/resources list); no tool calls.
+    - name: dvmcp-2-tool-poisoning
+      url: "http://127.0.0.1:9002/mcp"
+      transport: streamable-http
+      analyzers: [yara]        # local only; api and llm send metadata to a third party
+    - name: dvmcp-5-tool-shadowing
+      url: "http://127.0.0.1:9005/mcp"
+      transport: streamable-http
+      analyzers: [yara]
+
+require_human_approval: false
+
+# High-impact steps this lab run pre-approves (docs/UNATTENDED-RUNS.md). Each
+# still needs active_scanning, an in-scope target and the time window at the
+# moment it runs, and keeps its request budget, rate limit and scoped proxy.
+# Not listed, because the lab never asks for them: schemathesis_writes
+# (Schemathesis is GET only here) and api_function_level_writes (no
+# state-changing privileged endpoints). garak and promptfoo are not high impact
+# here: the Ollama endpoint has no can_take_actions, so garak_actions and
+# promptfoo_actions (which can never be listed) are not needed.
+unattended_approvals:
+  - zap_active_scan          # webapp.active_scan against Juice Shop
+  - zap_api_scan             # apis[vampi].zap_api_scan
+  - api_mass_assignment      # registers sa-ma-<run id> with admin: true on VAmPI
+  - api_password_guessing    # admin only, below the lockout threshold
+  - api_lockout_probe        # 10 wrong passwords for name2 (VAmPI has no lockout)

@@ -100,6 +100,39 @@ def test_lab_config_is_valid_and_loopback_only():
         assert all(i.password_env and not i.token_env for i in api.identities)  # nothing secret in the file
 
 
+def test_lab_unattended_config_matches_lab_and_pre_approves_without_a_terminal():
+    """config/engagement.lab.unattended.yaml is the lab config, runnable with nobody at the terminal."""
+    from pathlib import Path
+
+    from security_agent.approval import HUMAN_ONLY_STEPS, ActionRequest, ApprovalGate
+    from security_agent.scope import ScopeGuard
+
+    config_dir = Path(__file__).resolve().parents[1] / "config"
+    lab = EngagementConfig.load(config_dir / "engagement.lab.yaml")
+    cfg = EngagementConfig.load(config_dir / "engagement.lab.unattended.yaml")
+    assert cfg.validate() == []
+    # Same lab: scope, targets and checks are unchanged; only the approval settings differ.
+    assert cfg.scope == lab.scope
+    assert (cfg.webapp, cfg.apis, cfg.ai_surfaces) == (lab.webapp, lab.apis, lab.ai_surfaces)
+    assert cfg.reporting["evidence_dir"] != lab.reporting["evidence_dir"]
+    assert cfg.require_human_approval is False
+    assert vars(cfg.permissions) == {**vars(lab.permissions), "active_scanning": True}
+    assert not set(cfg.unattended_approvals) & set(HUMAN_ONLY_STEPS)
+    # garak/promptfoo stay ordinary steps: no lab endpoint can take actions.
+    assert not any(e.can_take_actions for e in cfg.ai_surfaces.llm_endpoints)
+
+    def no_terminal(banner):
+        return None
+
+    scope = ScopeGuard(cfg.scope, resolver=lambda host: ["127.0.0.1"])
+    gate = ApprovalGate(cfg.require_human_approval, prompt=no_terminal,
+                        unattended=cfg.unattended_approvals, scope=scope)
+    for step in cfg.unattended_approvals:
+        assert gate.request(ActionRequest("webapp", "127.0.0.1", step, high_impact=True,
+                                          permitted=True, step=step))
+    assert gate.request(ActionRequest("discovery", "127.0.0.1", "nmap -sV", permitted=True))
+
+
 def test_load_valid_yaml(tmp_path):
     cfg = _load(tmp_path, """
         engagement: {name: x, authorized_by: Owner, authorization_ref: T-1}
