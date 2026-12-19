@@ -74,6 +74,9 @@ def parse_nmap_xml(xml_text: str) -> list[dict[str, Any]]:
                 "service": svc.get("name"),
                 "product": svc.get("product"),
                 "version": svc.get("version"),
+                # Free text such as "(Unix) OpenSSL/1.0.2k PHP/7.4.3": the version check reads it.
+                "extrainfo": svc.get("extrainfo"),
+                "tunnel": svc.get("tunnel"),
             })
     return ports
 

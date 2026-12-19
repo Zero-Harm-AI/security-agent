@@ -53,7 +53,8 @@ from .zap_passive import ZapPassiveCheck
 
 
 def surface_scope_problems(config: EngagementConfig, scope: ScopeGuard) -> list[str]:
-    """Preflight: every configured start URL's and AI endpoint's host must be in scope."""
+    """Preflight: the host of every configured start URL, AI endpoint, API and
+    ``vuln_scan`` URL must be in scope."""
     problems = []
     for i, url in enumerate(config.webapp.start_urls):
         host = endpoint_host(url)
@@ -71,6 +72,11 @@ def surface_scope_problems(config: EngagementConfig, scope: ScopeGuard) -> list[
         host = endpoint_host(api.base_url)
         if host and not scope.is_in_scope(host):
             problems.append(f"apis[{api.name}]: host {host!r} is not in the authorized scope.")
+    if config.vuln_scan.enabled:
+        for i, url in enumerate(config.vuln_scan.urls):
+            host = endpoint_host(url)
+            if host and not scope.is_in_scope(host):
+                problems.append(f"vuln_scan.urls[{i}]: host {host!r} is not in the authorized scope.")
     return problems
 
 

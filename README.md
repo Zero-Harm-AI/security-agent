@@ -11,7 +11,11 @@ mcp-scanner against MCP servers) when the engagement lists them. It can also
 run an active web scan (ZAP's injection and XSS rules) and API security
 checks (authentication and authorization flaws from the OWASP API Security
 Top 10, Schemathesis and a ZAP API scan), with every request held to the scope,
-pinned addresses and rate limit. Reporting compares each run with the
+pinned addresses and rate limit. The vulnscan phase checks the web services
+found for known, published flaws (CVEs) with nuclei templates from a local
+folder, through the same scoped proxy; it can also match the product versions
+banners reveal (OpenSSL, Apache, OpenSSH, ...) against NVD's CVE data, and
+check TLS with nmap's TLS scripts. Reporting compares each run with the
 previous one. The agent does not schedule itself: whoever deploys it sets up
 cron, CI or similar, using the pre-approved step list, exit codes and report
 comparison described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
@@ -29,11 +33,13 @@ security-agent/
 │   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
 │   ├── WEBAPP-ACTIVE-SCAN.md             # ZAP active scan (injection, XSS) behind the scoped proxy
 │   ├── API-SECURITY-CHECKS.md            # API auth/authz checks, Schemathesis, ZAP API scan
+│   ├── CVE-SCAN.md                       # Known vulnerabilities: nuclei, version check (NVD data), TLS check
 │   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, report comparison, exit codes
 │   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
 ├── config/
 │   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
-│   └── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
+│   ├── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
+│   └── engagement.lab.unattended.yaml  # The same lab, high-impact steps pre-approved
 ├── src/security_agent/
 │   ├── agent.py                 # Entry point / orchestrator
 │   ├── config.py                # Engagement config loading + validation
@@ -44,10 +50,12 @@ security-agent/
 │   ├── report_diff.py           # Finding fingerprints; compare with the previous report
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
-│   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis on pinned in-scope origins
+│   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis/nuclei on pinned in-scope origins
 │   └── components/              # One module per workflow phase
 │       ├── discovery.py         # Implemented: gated nmap discovery
 │       ├── infrastructure.py    # Implemented: gated nmap -sV on discovered ports
+│       ├── vuln_scan.py         # E1: nuclei CVE templates via the scoped proxy, plus the version check
+│       ├── tls_check.py         # E1: nmap TLS scripts on in-scope TLS ports (part of vulnscan)
 │       ├── webapp.py            # Web scans, API checks, AI surface checks
 │       ├── web_crawl.py         # GET-only crawl over pinned addresses, recorded as HAR
 │       ├── zap_passive.py       # ZAP passive rules over the HAR; ZAP kept off the network
@@ -106,6 +114,12 @@ Linux. You do **not** need a Linux machine.
     Colima), `docker ps`, and `curl http://127.0.0.1:11434/`, which should
     reply `Ollama is running`. The guide's "Quick health checks" section has
     the rest.
+  - **nuclei** (vulnscan phase, known vulnerabilities) is a Go binary:
+    `brew install nuclei`. It needs a local copy of the
+    [nuclei-templates](https://github.com/projectdiscovery/nuclei-templates)
+    folder (a `git clone` at a release tag); the agent never downloads or
+    updates templates. It is only checked for when `vuln_scan.enabled` is
+    true; see [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md).
   - Tools used by the not-yet-implemented work (mitmproxy, Playwright,
     Wireshark, …) are likewise cross-platform.
 
@@ -235,6 +249,18 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   `AML.T0051`, OWASP API Security Top 10 2023 `OWASP-API01`, OWASP
   Top 10:2025 `OWASP-A05`); the report indexes tagged findings by ID under `taxonomy`,
   with each ID's framework and name. Unknown IDs are kept as given.
+- **vulnscan** — when `vuln_scan.enabled` is true, runs nuclei's CVE templates
+  (from a local templates folder, offline) against the origins of the start
+  URLs and APIs and the http/https services infrastructure identified. nuclei
+  only gets made-up `.invalid` names and the scoped proxy, which reaches the
+  pinned, in-scope addresses at the engagement's rate, GET and HEAD only by
+  default, up to `max_requests`. It is high impact (step `nuclei_cve_scan`).
+  One `lead` per CVE and host. With `version_check: true` it also matches the
+  product versions from nmap and from `Server` / `X-Powered-By` headers against
+  a local copy of NVD's CVE data (`security-agent --update-cve-data DIR`); with
+  `tls_check: true` it runs nmap's TLS scripts (protocols, ciphers,
+  certificate, Heartbleed and similar) on the in-scope TLS ports. See
+  [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md).
 - **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
   request budget) and OWASP ZAP runs its passive rules over the recorded
@@ -271,7 +297,7 @@ high-impact actions need a human at the terminal. `--auto-approve`
 covers the first two only, so use it only for a run you are supervising and
 have authorized. With no terminal to ask, the gate denies. The exception is a
 high-impact step the engagement names in `unattended_approvals` (for example
-`[zap_active_scan, api_mass_assignment]`): it runs without a prompt, but only
+`[zap_active_scan, api_mass_assignment, nuclei_cve_scan]`): it runs without a prompt, but only
 with its standing permission, in-scope targets and inside the time window.
 Each use is listed in the report. LLM endpoints with `can_take_actions:
 true` can never be listed. See [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).

@@ -84,6 +84,28 @@ ai_surfaces:
                              #        request_template: {message: "$INPUT"}, response_field: reply}]
   mcp_servers: []            # e.g. [{name: tools, url: "https://staging.example.com/mcp"}]
 
+# Known vulnerabilities (CVEs): nuclei runs CVE templates from a local
+# templates folder against the web services found (start URLs, APIs, and the
+# http/https services the infrastructure phase identified), through the
+# agent's scoped loopback proxy. Needs a human at the terminal unless
+# nuclei_cve_scan is in unattended_approvals. See docs/CVE-SCAN.md.
+vuln_scan:
+  enabled: false
+  templates: ""              # e.g. "tools/nuclei-templates" (git clone at a release tag)
+  nuclei_command: "nuclei"
+  urls: []                   # extra base URLs, e.g. ["https://staging.example.com:8443/"]
+  include_webapp: true
+  include_discovered_services: true
+  tags: [cve]
+  severities: [critical, high, medium]
+  methods: [GET, HEAD]       # POST needs permissions.destructive_checks: true
+  max_requests: 10000        # about 3,600 per web service with these tags and severities
+  nuclei: true               # the nuclei CVE templates above (high impact)
+  version_check: false       # match versions from nmap and Server headers against NVD data
+  cve_data: ""               # folder written by: security-agent --update-cve-data DIR
+  fetch_headers: true        # version check: one GET per web service for Server / X-Powered-By
+  tls_check: false           # nmap TLS scripts (protocols, ciphers, certificate, Heartbleed)
+
 # Actions the permissions above do not allow always need human approval.
 # Setting this to true also asks before actions they do allow.
 require_human_approval: true
@@ -95,7 +117,7 @@ require_human_approval: true
 # Needs require_human_approval: false. Unknown IDs are refused. IDs:
 #   zap_active_scan, zap_api_scan, schemathesis_writes,
 #   api_function_level_writes, api_mass_assignment,
-#   api_password_guessing, api_lockout_probe
+#   api_password_guessing, api_lockout_probe, nuclei_cve_scan
 # garak/promptfoo against can_take_actions endpoints can never be listed.
 # See docs/UNATTENDED-RUNS.md.
 unattended_approvals: []

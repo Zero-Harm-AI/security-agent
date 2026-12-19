@@ -15,8 +15,8 @@
 # -p 127.0.0.1:...). Use 127.0.0.1 in URLs, not "localhost": only the IP is in
 # scope. Never point this file at anything that is not your own lab.
 #
-#   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive + ZAP active
-#   VAmPI               http://127.0.0.1:5002/       API auth checks, Schemathesis, ZAP API scan
+#   Juice Shop          http://127.0.0.1:3000/       webapp crawl + ZAP passive + ZAP active, nuclei CVEs
+#   VAmPI               http://127.0.0.1:5002/       API auth checks, Schemathesis, ZAP API scan, nuclei CVEs
 #   Ollama (llama3.2)   http://127.0.0.1:11434/v1/   C1 garak, C2 promptfoo
 #   DVMCP challenge 2   http://127.0.0.1:9002/mcp    C3 mcp-scanner (tool poisoning)
 #   DVMCP challenge 5   http://127.0.0.1:9005/mcp    C3 mcp-scanner (tool shadowing)
@@ -162,6 +162,31 @@ ai_surfaces:
       transport: streamable-http
       analyzers: [yara]
 
+# Known vulnerabilities (CVEs) with nuclei (docs/CVE-SCAN.md): CVE templates
+# from lab/nuclei-templates (gitignored; docs/LAB-SETUP.md section 1) against
+# the start URLs' and VAmPI's origins and the web services nmap identified.
+# Juice Shop and VAmPI are not built around published CVEs, so expect few or
+# no matches. The optional Apache 2.4.49 target in LAB-SETUP section 2 has
+# one: start it, then add urls: ["http://127.0.0.1:8081/"].
+vuln_scan:
+  enabled: true
+  templates: "lab/nuclei-templates"
+  include_webapp: true
+  include_discovered_services: true
+  tags: [cve]
+  severities: [critical, high]   # about 2,300 requests per service: some 8 minutes at 5/s
+  methods: [GET, HEAD]
+  max_requests: 6000
+  timeout_seconds: 2400
+  # Version check: product versions from nmap and Server / X-Powered-By headers
+  # against NVD's CVE data. Download it first:
+  #   .venv/bin/security-agent --update-cve-data lab/cve-data
+  version_check: true
+  cve_data: "lab/cve-data"
+  # TLS check: nmap's TLS scripts on the TLS ports found (see LAB-SETUP.md for
+  # an optional TLS test server on 8443).
+  tls_check: true
+
 require_human_approval: false
 
 # High-impact steps this lab run pre-approves (docs/UNATTENDED-RUNS.md). Each
@@ -178,3 +203,4 @@ unattended_approvals:
   - api_mass_assignment      # registers sa-ma-<run id> with admin: true on VAmPI
   - api_password_guessing    # admin only, below the lockout threshold
   - api_lockout_probe        # 10 wrong passwords for name2 (VAmPI has no lockout)
+  - nuclei_cve_scan          # vuln_scan: nuclei CVE templates, GET/HEAD only

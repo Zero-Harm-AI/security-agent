@@ -14,7 +14,9 @@ the guardrails hold for every request the tool makes:
   ignored its proxy setting would fail rather than reach anything.
 - **Everything else is refused.** A request for any other authority, and
   every ``CONNECT``, is answered 403 and recorded: it means the tool tried to
-  reach something outside the engagement.
+  reach something outside the engagement. A ``CONNECT`` to a routed virtual
+  authority is counted separately (``refused_tunnel``): the tool wanted a raw
+  tunnel to an in-scope site, which would skip every check here.
 - **Methods and skip patterns.** Only the configured methods are forwarded;
   others get 405. URLs matching a skip pattern (logout, delete, a reset
   endpoint, matched against the real URL) get 403.
@@ -166,6 +168,11 @@ class ScopedProxy:
         self.outside: list[str] = []
         self.outside_count = 0
         self.method_examples: list[str] = []
+        #: ``CONNECT`` to a routed (virtual) authority: a tool wanted a raw
+        #: tunnel to an in-scope site (nuclei does this for ``unsafe`` raw
+        #: requests). Refused too, since a tunnel would skip every check here,
+        #: but counted apart from requests for other sites.
+        self.refused_tunnel = 0
         self._lock = threading.Lock()
         proxy = self
 
@@ -225,6 +232,7 @@ class ScopedProxy:
             "refused_skip_pattern": self.refused_skip, "skip_examples": list(self.skip_examples),
             "refused_budget_or_window": self.refused_budget, "budget_exhausted": self.exhausted,
             "refused_outside_scope": self.outside_count, "outside_examples": list(self.outside),
+            "refused_tunnel": self.refused_tunnel,
             "max_requests": self.max_requests, "methods": sorted(self.methods),
         }
 
@@ -269,6 +277,10 @@ class ScopedProxy:
 
     def _serve(self, h: BaseHTTPRequestHandler) -> None:
         method = h.command.upper()
+        if method == "CONNECT" and _authority(h.path) in self.routes:
+            with self._lock:
+                self.refused_tunnel += 1
+            return self._reply(h, 403, b"refused: tunnels are not allowed; send plain proxy requests\n")
         route, path = (None, "") if method == "CONNECT" else self._route_for(h.path)
         if route is None:
             with self._lock:

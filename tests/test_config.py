@@ -113,7 +113,8 @@ def test_lab_unattended_config_matches_lab_and_pre_approves_without_a_terminal()
     assert cfg.validate() == []
     # Same lab: scope, targets and checks are unchanged; only the approval settings differ.
     assert cfg.scope == lab.scope
-    assert (cfg.webapp, cfg.apis, cfg.ai_surfaces) == (lab.webapp, lab.apis, lab.ai_surfaces)
+    assert (cfg.webapp, cfg.apis, cfg.ai_surfaces, cfg.vuln_scan) == (
+        lab.webapp, lab.apis, lab.ai_surfaces, lab.vuln_scan)
     assert cfg.reporting["evidence_dir"] != lab.reporting["evidence_dir"]
     assert cfg.require_human_approval is False
     assert vars(cfg.permissions) == {**vars(lab.permissions), "active_scanning": True}

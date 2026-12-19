@@ -37,6 +37,7 @@ folder (`~/.local/bin`) on `PATH`:
 
 ```bash
 brew install nmap
+brew install nuclei
 brew install --cask zap
 brew install ollama
 brew install uv
@@ -87,6 +88,29 @@ integration was checked with 4.36.
 garak 0.18 came out on 2026-12-04. It may well work, but 0.17 is what the
 relay and report parsing were written against, so start there.
 
+nuclei's templates, once, from the repo root. The agent never downloads or
+updates them, so pin a release tag (v10.5.4 is what the integration was
+tested with; `lab/` is git-ignored):
+
+```bash
+git clone --depth 1 --branch v10.5.4 https://github.com/projectdiscovery/nuclei-templates lab/nuclei-templates
+nuclei -version
+```
+
+The integration was written against nuclei v3.11.1. Running `nuclei` by hand
+checks for updates and may download templates into your home folder; the
+agent turns that off for its own runs (see [`CVE-SCAN.md`](CVE-SCAN.md)).
+
+The version check needs CVE data on disk. Once the agent is installed (next
+step), download it into `lab/cve-data` and refresh it every few weeks. It asks
+NVD's public API for the CVEs of about ten products (OpenSSL, Apache, nginx,
+PHP, OpenSSH, ...) and sends nothing about your targets. Without an
+`NVD_API_KEY` it takes a few minutes:
+
+```bash
+.venv/bin/security-agent --update-cve-data lab/cve-data
+```
+
 The agent itself, from the repo root (skip if your `.venv` is already set up):
 
 ```bash
@@ -99,7 +123,7 @@ Then check that everything is found:
 .venv/bin/security-agent --check --config config/engagement.lab.yaml
 ```
 
-You want `found` on all six rows: `nmap`,
+You want `found` on all seven rows: `nmap`, `nuclei`,
 `/Applications/ZAP.app/Contents/Java/zap.sh`, `garak`, `promptfoo`,
 `mcp-scanner` and `schemathesis`. Only nmap is required (`required_tools`); the others only
 warn, so you can bring the lab up one piece at a time. Add `--strict` to
@@ -186,6 +210,50 @@ export VAMPI_NAME1_PASSWORD=pass1 VAMPI_NAME2_PASSWORD=pass2 VAMPI_ADMIN_PASSWOR
 The config keeps Schemathesis and ZAP away from `/createdb` (a GET there
 resets the database) with `skip_url_patterns`. If the run is interrupted,
 run the `createdb` and book commands again before the next one.
+
+### Optional: a web server with a known CVE
+
+Juice Shop and VAmPI are not built around published CVEs, so the nuclei scan
+usually finds little there. To see a match, run Apache httpd 2.4.49, which has
+the path traversal CVE-2021-41773, from Vulhub's image:
+
+```bash
+docker run --rm -p 127.0.0.1:8081:80 vulhub/httpd:2.4.49
+```
+
+Then add it to the lab config's `vuln_scan` section:
+`urls: ["http://127.0.0.1:8081/"]`. This target has not been run in the lab
+yet; the matching template was checked against a stand-in server that answers
+the same way. Its `Server: Apache/2.4.49 (Unix)` header should also give a
+version check lead listing CVE-2021-41773. Stop it when you are done: it
+serves `/etc/passwd` to anyone who asks.
+
+### Optional: a TLS server for the TLS check
+
+The lab apps speak plain HTTP, so the TLS check finds no TLS port unless you
+start one. This serves a self-signed certificate on 127.0.0.1:8443 (a port
+nmap's discovery scan covers), from the repo root:
+
+```bash
+mkdir -p lab/tls
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout lab/tls/key.pem -out lab/tls/cert.pem
+python3 -c 'import http.server, ssl; s = http.server.HTTPServer(("127.0.0.1", 8443), http.server.BaseHTTPRequestHandler); c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("lab/tls/cert.pem", "lab/tls/key.pem"); s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()'
+```
+
+Expect a `TLS: self-signed certificate` lead on `127.0.0.1:8443` and nothing
+else, since Python's defaults are TLS 1.2 or later with strong ciphers. To see
+the other findings, stop it and start a deliberately weak one (TLS 1.0 and
+anonymous ciphers allowed):
+
+```bash
+python3 -c 'import http.server, ssl; s = http.server.HTTPServer(("127.0.0.1", 8443), http.server.BaseHTTPRequestHandler); c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("lab/tls/cert.pem", "lab/tls/key.pem"); c.minimum_version = ssl.TLSVersion.TLSv1; c.set_ciphers("ALL:@SECLEVEL=0"); s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()'
+```
+
+That adds `TLS: outdated protocol versions offered` (TLS 1.0 and 1.1) and
+`TLS: weak cipher suites offered` (anonymous key exchange, grade F). nuclei
+and the header read also try `https://127.0.0.1:8443/` and fail on the
+self-signed certificate (`upstream_errors` in the nuclei summary); that is
+expected. Press Ctrl+C to stop the server.
 
 ### Optional: Juice Shop's chatbot challenges
 
@@ -294,19 +362,23 @@ The real run, with the live status page at <http://127.0.0.1:8765/>:
 
 Nothing is pre-approved in the lab config, so the agent stops and asks at the
 terminal before each step and shows the exact command or plan. Expect about
-fifteen prompts: the discovery nmap scan, the `-sV` fingerprint, the crawl,
+eighteen prompts: the discovery nmap scan, the `-sV` fingerprint, the version
+check's header read, the TLS check (only if a TLS port was found), the nuclei
+CVE scan, the crawl,
 the active web scan, then for VAmPI the read-only API checks, mass
 assignment, Schemathesis, the ZAP API scan, password guessing and the lockout
-probe, then garak and promptfoo against Ollama and one per MCP server. The active scans,
-mass assignment and the two login attacks are high impact: they always ask,
+probe, then garak and promptfoo against Ollama and one per MCP server. The
+nuclei scan, the active scans, mass assignment and the two login attacks are
+high impact: they always ask,
 even with `--auto-approve`. Answering no skips that step and
 records it. Don't use `--auto-approve` for the first run; reading the
 prompts is part of checking that the guardrails behave.
 
 For an unattended run, use `config/engagement.lab.unattended.yaml`: the same
 lab with `permissions.active_scanning: true`, `require_human_approval: false`
-and the five high-impact steps the lab uses listed in `unattended_approvals`
-(both ZAP scans, mass assignment, password guessing, the lockout probe). It
+and the six high-impact steps the lab uses listed in `unattended_approvals`
+(the nuclei CVE scan, both ZAP scans, mass assignment, password guessing, the
+lockout probe). It
 needs nobody at the terminal:
 
 ```bash
@@ -336,6 +408,23 @@ run before it), `audit.log`, and raw tool output under `artifacts/`.
   them directly. You will also see your Mac's own listeners, such as
   AirPlay Receiver on 5000 and 7000, and anything else running locally. That
   is expected with a loopback scope.
+- **Version check.** A summary finding `Version check completed: N product
+  version(s) with known CVE(s)` lists every product and version seen (from
+  nmap and from `Server` / `X-Powered-By` headers). VAmPI announces Werkzeug
+  and Python; anything with known CVEs becomes a lead titled like `Werkzeug <version>:
+  <n> known CVE(s) for this version`. If it says `Version check not run: no CVE
+  data`, run `--update-cve-data lab/cve-data` first.
+- **TLS check.** Without the optional TLS server: `TLS check not run: no TLS
+  ports found`. With it, see that section above.
+- **Known vulnerabilities (nuclei).** The critical and high CVE templates
+  run against Juice Shop (`127.0.0.1:3000`) and VAmPI (`127.0.0.1:5002`),
+  plus any other web service nmap identified on 127.0.0.1, GET and HEAD only, at 5
+  requests/s: about 2,300 requests per service, some 15 minutes in all.
+  Expect few or no CVE findings on these two apps. In the summary finding,
+  check `refused_outside_scope` (should be 0), `refused_tunnel` (raw-request
+  templates, refused on purpose) and `refused_method` (POST templates). With
+  the optional Apache 2.4.49 target listed, expect a `nuclei CVE-2021-41773
+  [high]` lead. nuclei's JSONL output is `artifacts/nuclei-<time>.jsonl`.
 - **Crawl + ZAP.** Juice Shop is a single-page app and the crawler doesn't
   run JavaScript, so it records only a handful of pages (the start page,
   robots.txt, and links such as `/ftp`). In the ZAP summary finding, check
@@ -405,6 +494,11 @@ examples in the report before treating anything as real.
 - **promptfoo: a host other than r.promptfoo.app in `blocked_egress`.** The
   guard stopped it, so nothing left the machine; still worth a look, since it
   means a plugin or a newer promptfoo wanted the internet.
+- **nuclei: templates folder not found.** Clone `lab/nuclei-templates` (see
+  "Install the tools") and run the agent from the repo root.
+- **nuclei finished but sent no requests.** `stderr_tail` in the summary
+  finding has nuclei's own message; a template folder from a much newer or
+  older nuclei release can fail to load.
 - **ZAP not found.** `ls /Applications/ZAP.app/Contents/Java/zap.sh`. If you
   installed ZAP elsewhere, change `webapp.zap_command`.
 - **VAmPI identities have no token.** The `VAMPI_*_PASSWORD` variables are not

@@ -1,10 +1,10 @@
 # Security Roadmap
 
-This plan started as the AI security plan and now also tracks the general gaps
-listed below. Its AI part adds AI-specific work to `security-agent`: protecting the agent itself
-once a language model is plugged in, testing targets that expose AI features
-(chatbots, LLM APIs, MCP servers, model files), and labeling findings with the
-standard AI risk taxonomies. It complements the workflow in
+This plan tracks what `security-agent` checks today, its main gaps, and the AI
+work beyond today's [AI and MCP checks](#what-it-catches-today): protecting
+`security-agent` itself once a language model is plugged in (Phase A), labeling findings
+with AI risk taxonomies (Phase B), and scanning model files (C4, planned). It
+complements the workflow in
 [`SECURITY-TESTING-ARCHITECTURE.md`](SECURITY-TESTING-ARCHITECTURE.md) and the
 design in [`AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md).
 
@@ -28,6 +28,18 @@ In plain terms, a run against the targets an engagement lists can find:
 - **Open ports and what runs on them.** Discovery (nmap) finds open ports on the
   listed hosts and ranges. Infrastructure (`nmap -sV`) names the service and
   its version on each open port.
+- **Known, published flaws (CVEs) in web servers and web apps.** With
+  approval, nuclei runs its CVE templates from a local, pinned template set
+  against the web services found (start URLs, APIs, and http/https services
+  infrastructure identified), GET and HEAD only by default
+  ([`CVE-SCAN.md`](CVE-SCAN.md)).
+- **Known CVEs for the versions banners reveal.** The version check matches
+  product versions from nmap and from `Server` / `X-Powered-By` headers
+  (OpenSSL, Apache, nginx, PHP, OpenSSH, ...) against a local copy of NVD's
+  CVE data, including libraries such as OpenSSL that only show up in a banner.
+- **Weak TLS.** nmap's TLS scripts find old protocol versions, weak cipher
+  suites, expired or weak certificates, and bugs such as Heartbleed on every
+  in-scope TLS port.
 - **Common web flaws.** The ZAP passive scan flags things like missing security
   headers and unsafe cookies on crawled pages
   ([`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)). With approval, the ZAP
@@ -44,21 +56,6 @@ In plain terms, a run against the targets an engagement lists can find:
 - **What changed since the last run.** Each report marks findings as new or
   still present and lists the fixed ones, so a scheduled run can alert only on
   new findings ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)).
-
-## Main gaps
-
-Most real break-ins and website defacements start with a known, unpatched flaw
-in a web server, CMS or plugin, an exposed admin page, a stolen password, or an
-injection bug. The agent covers injection and some login weaknesses, but not
-yet the items below. Each one is a roadmap item: mark it ✅ with a short "Done"
-note when it lands, or delete the row once the note is no longer useful.
-
-| Item | Gap | Possible approach | Effort |
-|---|---|---|---|
-| E1 | **Known vulnerabilities (CVEs).** Infrastructure reports software versions but does not say which of them have known, published flaws. This is the most common way in, so it matters most. | Match the service versions infrastructure already found against CVE data, and/or run [nuclei](https://github.com/projectdiscovery/nuclei) templates (MIT) against in-scope web targets. Same guards as other tools: pinned addresses through the scoped proxy, rate limit, time window, approval for anything active, offline template set (no cloud upload). | M |
-| E2 | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. | M |
-| E3 | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. | M–L |
-| E4 ✅ | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. | Scheduling and alerting are left to the DevOps person deploying the agent (cron, CI, Kubernetes, chat or ticketing), because they depend on each team's setup; the automation phase was removed. **Done:** the agent supports unattended runs with `unattended_approvals` (high-impact steps pre-approved by ID, still held to scope, time window and permissions, every use audit-logged and in the report), a timestamped report per run (`report-<UTC time>.json`) compared with the most recent earlier one (new, still present, fixed), and `--fail-on-new` with exit code 3 for CI alerts. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md). | M |
 
 ## Phase A — Protect the agent from its targets (do first)
 
@@ -111,6 +108,21 @@ production:
 | D1 | [AgentDojo](https://github.com/ethz-spylab/agentdojo), [Inspect](https://github.com/UKGovernmentBEIS/inspect_ai) | Measure how often injected target content changes the agent's plan. | MIT / MIT | L |
 | D2 | [PentestGPT](https://github.com/GreyDGL/PentestGPT), [hackingBuddyGPT](https://github.com/ipa-lab/hackingBuddyGPT) | Reference designs for prompting and parsing tool output. Read for ideas; their autonomy is less gated than this agent's. | MIT / MIT | Read only |
 
+## Phase E — Main gaps
+
+Most real break-ins and website defacements start with a known, unpatched flaw
+in a web server, CMS or plugin, an exposed admin page, a stolen password, or an
+injection bug. The agent covers injection, some login weaknesses and known
+flaws in web services (E1), but not yet the open items below. Each one is a roadmap item: mark it ✅ with a short "Done"
+note when it lands, or delete the row once the note is no longer useful.
+
+| Item | Gap | Possible approach | Effort |
+|---|---|---|---|
+| E1 ✅ | **Known vulnerabilities (CVEs).** Infrastructure reports software versions but does not say which of them have known, published flaws. This is the most common way in, so it matters most. | Match the service versions infrastructure already found against CVE data, and/or run [nuclei](https://github.com/projectdiscovery/nuclei) templates (MIT) against in-scope web targets. Same guards as other tools: pinned addresses through the scoped proxy, rate limit, time window, approval for anything active, offline template set (no cloud upload). **Done:** the `vulnscan` phase runs nuclei's CVE templates from a local template folder against the start URLs', APIs' and discovered http/https services' origins. nuclei only sees made-up `sa-cve-N.invalid` names behind the scoped proxy (pinned addresses, rate limit, budget, time window, GET/HEAD unless `destructive_checks`), runs offline (`-duc`, `-ni`, HTTP templates only, throwaway config, no cloud), and is high impact (step `nuclei_cve_scan`). One lead per CVE and host, tagged `OWASP-A03`. Added after: a version check (product versions from nmap and `Server` / `X-Powered-By` headers, including OpenSSL and OpenSSH, matched against NVD CVE data downloaded with `--update-cve-data`; leads, since distributions backport fixes) and a TLS check (nmap's TLS scripts on pinned addresses: protocols, ciphers, certificate, Heartbleed and similar; tagged `OWASP-A04`). See [`CVE-SCAN.md`](CVE-SCAN.md). **Not done:** raw-request templates (about 40) cannot run because the proxy refuses tunnels; the version check only knows ten products and only versions a banner shows. | M |
+| E2 | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. | M |
+| E3 | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. | M–L |
+| E4 ✅ | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. | Scheduling and alerting are left to the DevOps person deploying the agent (cron, CI, Kubernetes, chat or ticketing), because they depend on each team's setup; the automation phase was removed. **Done:** the agent supports unattended runs with `unattended_approvals` (high-impact steps pre-approved by ID, still held to scope, time window and permissions, every use audit-logged and in the report), a timestamped report per run (`report-<UTC time>.json`) compared with the most recent earlier one (new, still present, fixed), and `--fail-on-new` with exit code 3 for CI alerts. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md). | M |
+
 ## Out of scope for now
 
 - Classic adversarial ML (ART, Dioptra, Counterfit): needs model access, not a
@@ -119,6 +131,12 @@ production:
   FuzzyAI): model-safety evaluation, not engagement testing; licenses vary.
 - Guardrail toolkits (NeMo Guardrails, Guardrails AI, LLM Guard): they protect an
   app's own LLM. Redaction here already uses `zero-harm-ai-detectors`.
+- SBOM / dependency scanning (inside view): Trivy or Grype against images or
+  hosts the engagement lists. The agent tests from the outside, as an attacker
+  would; reading a host's packages or a container image needs access to them
+  and belongs in the build pipeline. Libraries that never show in a banner
+  (OpenSSL inside a Python app, log4j in a Java service) are therefore not
+  found by this agent.
 
 ## Order
 
@@ -128,6 +146,9 @@ production:
    [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C4 if an
    engagement needs it. The ZAP passive scan (done, outside the roadmap's
    AI items) covers general web weaknesses in the same phase.
-4. E1 next (known vulnerabilities), then E2 on top of it; E3 after. E4 is done
-   (scheduling itself is left to whoever deploys the agent).
+4. E1 (done; known vulnerabilities in web services with nuclei, plus the
+   version check and TLS check, see
+   [`CVE-SCAN.md`](CVE-SCAN.md)). E2 next, on top of it (CMS templates through
+   the same nuclei setup); E3 after. E4 is done (scheduling itself is left to
+   whoever deploys the agent).
 5. D when an LLM loop is added.

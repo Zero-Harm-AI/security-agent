@@ -828,6 +828,83 @@ class ApiTarget:
     skip_url_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_SKIP_URL_PATTERNS))
 
 
+# --- Known vulnerabilities (CVE templates with nuclei) ---------------------------
+
+#: Template tags left out unless the engagement says otherwise. ``dos`` and
+#: ``intrusive`` templates can crash or change the target, so running them
+#: needs ``permissions.destructive_checks``. ``default-login``,
+#: ``bruteforce`` and ``brute-force`` try passwords (account lockout);
+#: ``fuzz`` sends many requests per template; ``oast`` needs a third-party
+#: callback server, which the agent turns off anyway.
+#: nmap scripts the TLS check may run. All are in nmap's ``safe`` category
+#: except ``ssl-enum-ciphers`` (``intrusive`` only because it makes many
+#: handshakes). ``sslv2-drown`` and the DoS scripts are left out on purpose.
+TLS_SCRIPTS = (
+    "ssl-cert", "ssl-enum-ciphers", "sslv2", "ssl-heartbleed", "ssl-ccs-injection", "ssl-poodle",
+    "ssl-dh-params", "tls-ticketbleed",
+)
+DEFAULT_NUCLEI_EXCLUDE_TAGS = (
+    "dos", "intrusive", "fuzz", "default-login", "bruteforce", "brute-force", "oast",
+)
+#: Tags whose templates can harm the target; including them needs destructive_checks.
+HARMFUL_NUCLEI_TAGS = ("dos", "intrusive")
+NUCLEI_SEVERITIES = ("info", "low", "medium", "high", "critical", "unknown")
+_NUCLEI_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+
+
+@dataclass
+class VulnScan:
+    """Known-vulnerability (CVE) checks with nuclei templates from a local folder.
+
+    nuclei never reaches a target directly: it talks to the agent's scoped
+    proxy on 127.0.0.1, which forwards to the pinned, in-scope address of each
+    scanned origin at the engagement's rate and refuses everything else.
+    """
+
+    #: Turns the vulnscan phase on. What it runs: ``nuclei``, ``version_check`` and ``tls_check``.
+    enabled: bool = False
+    #: Run nuclei's templates (an active scan, high impact).
+    nuclei: bool = True
+    #: Match product versions from nmap's -sV output and from Server /
+    #: X-Powered-By headers (OpenSSL, Apache, nginx, PHP, ...) against the local
+    #: CVE data in ``cve_data`` (see ``security_agent.cve_data``).
+    version_check: bool = False
+    #: Folder written by ``security-agent --update-cve-data DIR``.
+    cve_data: str = ""
+    #: For the version check, send one GET to each web service to read its
+    #: Server and X-Powered-By headers.
+    fetch_headers: bool = True
+    #: Check TLS (protocol versions, cipher suites, certificate, Heartbleed and
+    #: similar handshake bugs) with nmap's TLS scripts on the in-scope TLS ports.
+    tls_check: bool = False
+    #: nmap scripts the TLS check runs; each must be in ``TLS_SCRIPTS``.
+    tls_scripts: list[str] = field(default_factory=lambda: list(TLS_SCRIPTS))
+    #: Local nuclei-templates folder (for example a ``git clone`` of
+    #: projectdiscovery/nuclei-templates at a release tag). nuclei never
+    #: downloads or updates templates during a run. A missing folder makes the
+    #: phase inconclusive at run time; it does not block the run.
+    templates: str = ""
+    #: nuclei binary: ``nuclei`` on PATH, or a full path.
+    nuclei_command: str = "nuclei"
+    #: Extra base URLs to scan, besides the ones below. Each host must be in scope.
+    urls: list[str] = field(default_factory=list)
+    #: Also scan the origins of ``webapp.start_urls`` and ``apis[].base_url``.
+    include_webapp: bool = True
+    #: Also scan the web services (http/https) the infrastructure phase identified.
+    include_discovered_services: bool = True
+    #: Only templates with one of these tags run.
+    tags: list[str] = field(default_factory=lambda: ["cve"])
+    exclude_tags: list[str] = field(default_factory=lambda: list(DEFAULT_NUCLEI_EXCLUDE_TAGS))
+    severities: list[str] = field(default_factory=lambda: ["critical", "high", "medium"])
+    #: HTTP methods the proxy lets through. Many CVE templates send POST, which
+    #: can change data, so it needs ``permissions.destructive_checks``.
+    methods: list[str] = field(default_factory=lambda: ["GET", "HEAD"])
+    #: Hard cap on requests the proxy forwards; nuclei is stopped there. The
+    #: critical/high/medium CVE templates send about 3,600 requests per service.
+    max_requests: int = 10000
+    timeout_seconds: int = 3600
+
+
 # --- Generic strict loader for the dataclass sections above --------------------
 
 
@@ -1077,11 +1154,75 @@ def api_problems(apis: list[ApiTarget], permissions: Permissions) -> list[str]:
     return problems
 
 
+def _vuln_scan_target_problems(vs: VulnScan) -> list[str]:
+    problems: list[str] = []
+    for i, url in enumerate(vs.urls):
+        problems.extend(url_problems(f"vuln_scan.urls[{i}]", url))
+        if urlsplit(url).query:
+            problems.append(f"vuln_scan.urls[{i}] must not have a query string.")
+    if not (vs.urls or vs.include_webapp or vs.include_discovered_services):
+        problems.append("vuln_scan: nothing to scan; list urls or turn on include_webapp or "
+                        "include_discovered_services.")
+    return problems
+
+
+def vuln_scan_problems(vs: VulnScan, permissions: Permissions) -> list[str]:
+    """Problems in the ``vuln_scan`` section that should block the run."""
+    if not vs.enabled:
+        return []
+    where = "vuln_scan"
+    problems: list[str] = []
+    if not (vs.nuclei or vs.version_check or vs.tls_check):
+        problems.append(f"{where}: turn on nuclei, version_check or tls_check (or set enabled: false).")
+    if vs.tls_check:
+        if not vs.tls_scripts:
+            problems.append(f"{where}.tls_scripts must list at least one nmap script.")
+        for script in vs.tls_scripts:
+            if script not in TLS_SCRIPTS:
+                problems.append(f"{where}.tls_scripts: {script!r} is not one of {', '.join(TLS_SCRIPTS)}.")
+    if vs.version_check and not vs.cve_data.strip():
+        problems.append(f"{where}.cve_data must name the folder written by --update-cve-data.")
+    if not vs.nuclei:
+        return problems + _vuln_scan_target_problems(vs)
+    if not vs.templates.strip():
+        problems.append(f"{where}.templates must name a local nuclei-templates folder.")
+    command = vs.nuclei_command.strip()
+    if not command or command.startswith("-"):
+        problems.append(f"{where}.nuclei_command must name the nuclei binary.")
+    problems.extend(_vuln_scan_target_problems(vs))
+    if not vs.tags:
+        problems.append(f"{where}.tags must list at least one template tag (e.g. cve).")
+    for key, tags in (("tags", vs.tags), ("exclude_tags", vs.exclude_tags)):
+        for tag in tags:
+            if not _NUCLEI_TAG_RE.match(tag):
+                problems.append(f"{where}.{key}: {tag!r} is not a nuclei template tag.")
+    if not permissions.destructive_checks:
+        for tag in HARMFUL_NUCLEI_TAGS:
+            if tag in vs.tags or tag not in vs.exclude_tags:
+                problems.append(
+                    f"{where}: templates tagged {tag!r} can crash or change the target; keep {tag!r} in "
+                    "exclude_tags, or set permissions.destructive_checks: true."
+                )
+    if not vs.severities:
+        problems.append(f"{where}.severities must list at least one severity.")
+    for sev in vs.severities:
+        if sev not in NUCLEI_SEVERITIES:
+            problems.append(f"{where}.severities: {sev!r} is not one of {', '.join(NUCLEI_SEVERITIES)}.")
+    if not vs.methods:
+        problems.append(f"{where}.methods must list at least one method.")
+    problems.extend(_method_problems(f"{where}.methods", vs.methods, permissions))
+    if not 1 <= vs.max_requests <= 100_000:
+        problems.append(f"{where}.max_requests must be between 1 and 100000.")
+    if vs.timeout_seconds < 60:
+        problems.append(f"{where}.timeout_seconds must be at least 60.")
+    return problems
+
+
 _REPORTING_KEYS = {"evidence_dir": str, "redact_secrets": bool, "allow_unscanned_report": bool}
 _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
 _TOP_LEVEL_KEYS = {
     "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
-    "ai_surfaces", "webapp", "apis", "unattended_approvals",
+    "ai_surfaces", "webapp", "apis", "unattended_approvals", "vuln_scan",
 }
 
 
@@ -1168,6 +1309,8 @@ class EngagementConfig:
     # High-impact step IDs (approval.UNATTENDED_STEPS) that may run without a
     # human prompt, for unattended runs. Empty keeps every one behind a person.
     unattended_approvals: list[str] = field(default_factory=list)
+    # Known-vulnerability (CVE) checks with nuclei, in the vulnscan phase.
+    vuln_scan: VulnScan = field(default_factory=VulnScan)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -1200,6 +1343,7 @@ class EngagementConfig:
             webapp=_load_webapp(_section(data, "webapp")),
             apis=_load_apis(data.get("apis")),
             unattended_approvals=_require_str_list("unattended_approvals", data.get("unattended_approvals")),
+            vuln_scan=load_dataclass(VulnScan, "vuln_scan", _section(data, "vuln_scan")),
         )
 
     def validate(self) -> list[str]:
@@ -1232,6 +1376,7 @@ class EngagementConfig:
         problems.extend(webapp_problems(self.webapp))
         problems.extend(active_scan_problems(self.webapp, self.permissions))
         problems.extend(api_problems(self.apis, self.permissions))
+        problems.extend(vuln_scan_problems(self.vuln_scan, self.permissions))
         problems.extend(self._unattended_problems())
         return problems
 

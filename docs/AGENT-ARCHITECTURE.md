@@ -15,14 +15,15 @@ hours it may work, and the things it may touch. It walks through in a fixed
 order, writes down everything it sees, and asks a person before it does
 anything risky.
 
-A run goes through four **phases**, always in the same order:
+A run goes through five **phases**, always in the same order:
 
 | # | Phase | In plain words | Status |
 | --- | --- | --- | --- |
 | 1 | **Discovery** | Knock on the doors: which network ports answer? | Built |
 | 2 | **Infrastructure** | Read the nameplates: which software answers on those ports, and which version? | Built |
-| 3 | **Web app** | Test the websites, APIs and AI services named in the config. | Built |
-| 4 | **Reporting** | Write everything up, with secrets blacked out, and compare with the last run. | Built, always runs |
+| 3 | **Known vulnerabilities** | Check the web services found for known, published flaws (CVEs). | Built, runs when configured |
+| 4 | **Web app** | Test the websites, APIs and AI services named in the config. | Built |
+| 5 | **Reporting** | Write everything up, with secrets blacked out, and compare with the last run. | Built, always runs |
 
 There is no automation or scheduling phase. When and how often the agent runs,
 and where alerts go, is set up by whoever deploys it (cron, CI, Kubernetes),
@@ -87,8 +88,8 @@ allow.
 
 `python -m security_agent --config <file>` first runs a preflight. It
 validates the config, checks the tools, checks that the current time is inside
-an allowed window, checks that every start URL, API and AI endpoint in the
-config is in scope, checks that its domains resolve to allowed addresses, and
+an allowed window, checks that every start URL, API, AI endpoint and
+`vuln_scan` URL in the config is in scope, checks that its domains resolve to allowed addresses, and
 checks that redaction is available. Any problem stops the run here, before a
 single packet goes out. `--dry-run` stops after the preflight on purpose.
 
@@ -130,7 +131,34 @@ touched.
 **You get:** one finding per service with its name and version. Hosts in the
 output that are out of scope are dropped and listed in the summary.
 
-### Phase 3: Web app (`components/webapp.py`)
+### Phase 3: Known vulnerabilities (`components/vuln_scan.py`)
+
+**Goal:** find known, published flaws (CVEs) in the web servers and web apps
+found so far.
+
+**How:** runs nuclei's CVE templates from a local templates folder against
+the origins of the start URLs and APIs and the http/https services
+infrastructure identified. nuclei gets only made-up `sa-cve-N.invalid` names
+and the scoped proxy (see [section 5](#5-keeping-outside-tools-on-a-leash)),
+runs offline with a throwaway config, and only its HTTP templates run.
+Two optional checks run in the same phase. The *version check* matches the
+product versions nmap and the `Server` / `X-Powered-By` headers reveal (such
+as `OpenSSL/1.0.2k`) against a local copy of NVD's CVE data. The *TLS check*
+runs nmap's TLS scripts (old protocols, weak ciphers, certificate, Heartbleed)
+on the pinned addresses of the TLS ports found.
+Guide: [`CVE-SCAN.md`](CVE-SCAN.md).
+
+**Asks first?** Always for nuclei: the templates send real exploit probes, so
+it is high impact (step `nuclei_cve_scan` can be pre-approved for unattended
+runs). The header read and the TLS check ask unless `active_scanning` is
+permitted.
+
+**You get:** one *lead* per CVE and host, with the CVE and CWE IDs, CVSS
+score and matched URL, plus a summary with the proxy's counts; a lead per
+product version with known CVEs; a finding per TLS problem. Skipped when
+`vuln_scan.enabled` is false.
+
+### Phase 4: Web app (`components/webapp.py`)
 
 This phase runs only the checks the config names, in this order. Each one has
 its own guide.
@@ -214,7 +242,7 @@ lockout probe always need a person.
 
 If the config names no start URLs, APIs or AI surfaces, the phase is skipped.
 
-### Phase 4: Reporting (`components/reporting.py`)
+### Phase 5: Reporting (`components/reporting.py`)
 
 **Always runs**, even if an earlier phase failed or the run was stopped, so
 evidence is never lost. Each run writes a new report in the evidence folder,
@@ -240,7 +268,7 @@ step-by-step record.
 
 ## 5. Keeping outside tools on a leash
 
-The agent relies on outside programs: nmap, ZAP, Schemathesis, garak,
+The agent relies on outside programs: nmap, nuclei, ZAP, Schemathesis, garak,
 promptfoo and mcp-scanner. It cannot check their code line by line, so it does not trust
 them to respect the scope, the pinning or the rate limit. Instead, it never
 lets them choose where to connect. Depending on the job, it uses one of four
@@ -253,7 +281,7 @@ check.
 | **No proxy**: the agent sends the requests itself | Passive crawl (`web_crawl.py`), API auth checks (`api_auth.py`), MCP metadata read (`ai_mcp.py`) | n/a | Pinned in-scope addresses only | Scope check on every URL, GET only for the crawl, rate limit, budget, time window |
 | **Sink** | ZAP passive scan | **No.** Answers every request with 403 and records it | Nowhere | A recorded attempt becomes a "ZAP tried to reach the network" finding |
 | **Relay** (`ai_llm.py`) | garak, promptfoo | Yes | The one configured LLM URL, whatever path the tool asks for | Pinned address, rate limit, `max_requests` (shared by both), time window; for promptfoo it also builds the request and adds the API key itself |
-| **Scoped proxy** (`scoped_proxy.py`) | ZAP active scan, ZAP API scan, Schemathesis | Yes | Only the pinned in-scope sites of that check | Allowed methods (others get 405), skip patterns such as `/logout` (403), request budget and time window (429), everything else refused (403) and recorded; adds the login token itself |
+| **Scoped proxy** (`scoped_proxy.py`) | nuclei, ZAP active scan, ZAP API scan, Schemathesis | Yes | Only the pinned in-scope sites of that check | Allowed methods (others get 405), skip patterns such as `/logout` (403), request budget and time window (429), everything else refused (403) and recorded; adds the login token itself |
 
 All four share the same `PinnedClient` (connects to the checked address while
 still sending the right host name and TLS name) and the same rate limiter, so
@@ -311,14 +339,14 @@ finding lists it under `blocked_egress`.
 
 ### The scoped proxy: active tools, kept inside the fence
 
-The active scans and Schemathesis must send their own requests, so a sink
+nuclei, the active scans and Schemathesis must send their own requests, so a sink
 would stop them working and a relay is too narrow (they test several paths and
 sometimes several sites). The scoped proxy sits between them and the targets:
 
 ```mermaid
 flowchart LR
     subgraph local["Your machine (127.0.0.1)"]
-        tool["<b>ZAP or Schemathesis</b>"]
+        tool["<b>nuclei, ZAP or Schemathesis</b>"]
         proxy["<b>Scoped proxy</b><br/>method / skip / budget checks<br/>adds login token"]
     end
     target["<b>Target</b><br/>pinned, in-scope address"]
@@ -329,9 +357,9 @@ flowchart LR
     proxy -. "403, recorded" .-> other
 ```
 
-- The tools never get a real address. ZAP is given made-up names such as
-  `sa-web-1.invalid` (the `.invalid` ending can never exist on the internet)
-  with the proxy as its upstream proxy. Schemathesis is given the proxy's own
+- The tools never get a real address. ZAP and nuclei are given made-up names
+  such as `sa-web-1.invalid` (the `.invalid` ending can never exist on the
+  internet) with the proxy as their upstream proxy. Schemathesis is given the proxy's own
   address as the API's base URL. The proxy maps each made-up name to one
   pinned, in-scope site, and the agent maps names in the results back to the
   real URLs.
@@ -341,15 +369,19 @@ flowchart LR
   URL.
 - When the request budget is used up or the time window closes, the proxy
   answers 429 and the agent stops the scan and marks it partial.
-- Requests for any other site, and encrypted tunnels (CONNECT) that would hide
-  where they go, are refused and listed in the findings.
+- Requests for any other site, and tunnels (CONNECT) that would hide what is
+  sent, are refused and listed in the findings, even a tunnel to an in-scope
+  site (nuclei asks for one for its raw-request templates).
 - The proxy adds the test user's login token itself, so the tools never hold a
   real credential.
 
 ### Where each check sits
 
 ```
-Phase 3, Web app
+Phase 3, Known vulnerabilities
+└── nuclei CVE templates ..... proxy = scoped proxy (no tunnels)
+
+Phase 4, Web app
 ├── passive crawl ............ agent sends (no proxy)
 │   └── ZAP passive rules .... upstream proxy = sink
 ├── ZAP active scan .......... upstream proxy = scoped proxy
@@ -466,9 +498,10 @@ and refuse-by-default gates come first.
 
 ## 8. Testing without the real tools
 
-The test suite does not need nmap, ZAP, Schemathesis, garak or promptfoo. It replaces each
+The test suite does not need nmap, nuclei, ZAP, Schemathesis, garak or promptfoo. It replaces each
 outside program with a small fake that behaves like the real one (for example,
-a fake ZAP that serves ZAP's API and returns a few alerts) and points the agent
+a fake ZAP that serves ZAP's API and returns a few alerts, or a fake nuclei
+script that sends its probes through the proxy it is given) and points the agent
 at small test servers on `127.0.0.1` behind fake DNS. The scope checks,
 pinning, rate limiter, crawler, sink, relay, scoped proxy and approval gate
 all run for real; only the outside programs are faked. Real runs against

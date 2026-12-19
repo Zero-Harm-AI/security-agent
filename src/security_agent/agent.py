@@ -22,6 +22,7 @@ with the most recent earlier report:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
 import webbrowser
@@ -30,12 +31,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import cve_data
 from .approval import ApprovalGate
 from .audit import RedactingFilter, build_logger
 from .components import (
     DiscoveryComponent,
     InfrastructureComponent,
     ReportingComponent,
+    VulnScanComponent,
     WebAppComponent,
 )
 from .components.base import Finding
@@ -51,6 +54,7 @@ from .tools import ToolStatus, check_tools, format_tool_table, tool_problems
 PHASES = (
     DiscoveryComponent,
     InfrastructureComponent,
+    VulnScanComponent,
     WebAppComponent,
     ReportingComponent,
 )
@@ -281,7 +285,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Open the status page in a browser when --status-web is set.",
     )
+    parser.add_argument(
+        "--update-cve-data",
+        metavar="DIR",
+        help="Download the CVEs of the products the version check knows (OpenSSL, Apache, "
+             "nginx, PHP, OpenSSH, ...) from the NVD API into DIR, then exit. Sends only "
+             "product names, nothing about any target. Set NVD_API_KEY to go faster. "
+             "Point vuln_scan.cve_data at DIR.",
+    )
     args = parser.parse_args(argv)
+
+    if args.update_cve_data:
+        return _update_cve_data(args.update_cve_data)
 
     if args.check:
         return _check_only(args.config, strict=args.strict)
@@ -404,3 +419,16 @@ def _serve_until_interrupt(server: StatusServer) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _update_cve_data(directory: str) -> int:
+    """``--update-cve-data DIR``: fetch NVD CVE data for the version check."""
+    print(f"Downloading CVE data from the NVD API into {directory} (a few minutes without NVD_API_KEY).")
+    try:
+        manifest = cve_data.update(directory, api_key=os.environ.get("NVD_API_KEY") or None)
+    except (OSError, ValueError) as exc:
+        print(f"CVE data update failed: {exc}", file=sys.stderr)
+        print("Files already in the folder were kept.", file=sys.stderr)
+        return 1
+    print(f"Done: {sum(manifest['counts'].values())} CVE record(s), fetched {manifest['fetched_at']}.")
+    return 0

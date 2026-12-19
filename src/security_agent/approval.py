@@ -38,6 +38,7 @@ UNATTENDED_STEPS: dict[str, str] = {
     "api_mass_assignment": "Mass-assignment writes with extra fields (apis[].mass_assignment)",
     "api_password_guessing": "Password guessing against named test accounts (apis[].password_guessing)",
     "api_lockout_probe": "Account lockout probe (apis[].lockout_probe)",
+    "nuclei_cve_scan": "nuclei known-vulnerability (CVE) templates against in-scope web services (vuln_scan)",
 }
 
 #: High-impact steps that always need a human, with the reason. Listing one of

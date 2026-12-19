@@ -104,6 +104,18 @@ def test_everything_outside_the_routes_is_refused_and_recorded(upstream):
     assert proxy.outside_count == 5
     assert proxy.outside[0] == "GET http://evil.example.net/x"
     assert proxy.outside[-1] == "CONNECT oast.example:443"
+    assert proxy.refused_tunnel == 0
+
+
+def test_tunnel_to_a_routed_site_is_refused_and_counted_apart(upstream):
+    with ScopedProxy([_route(upstream)], methods=["GET"], max_requests=10) as proxy:
+        for target in (b"sa-target-1.invalid:80", b"sa-target-1.invalid"):
+            with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as s:
+                s.sendall(b"CONNECT " + target + b" HTTP/1.1\r\nHost: " + target + b"\r\n\r\n")
+                assert b" 403 " in s.recv(200)
+    assert upstream.seen == []
+    assert proxy.refused_tunnel == 2 and proxy.outside_count == 0
+    assert proxy.summary()["refused_tunnel"] == 2
 
 
 def test_methods_budget_and_time_window(upstream):
