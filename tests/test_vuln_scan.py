@@ -236,7 +236,9 @@ def test_nuclei_gets_an_isolated_environment(tmp_path, target, nuclei):
         assert name not in env
     assert env["HOME"] != os.environ.get("HOME")
     assert env["NUCLEI_CONFIG_DIR"].startswith(env["HOME"])
-    assert set(env) <= set(vuln_scan.ENV_KEEP) | {
+    # macOS adds __CF_USER_TEXT_ENCODING to every new process itself; the agent does not pass it.
+    seen = {name for name in env if not name.startswith("__CF_")}
+    assert seen <= set(vuln_scan.ENV_KEEP) | {
         "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "NUCLEI_CONFIG_DIR",
         "DISABLE_CLOUD_UPLOAD_WRN", "NO_PROXY"}
 
