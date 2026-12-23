@@ -239,7 +239,8 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   `x-api-key`, ...) are masked outright, and (2) free-text values (scan output,
   URLs, headers) are scanned for PII and secrets with the
   [`zero-harm-ai-detectors`](https://pypi.org/project/zero-harm-ai-detectors/)
-  library (heuristic mode, 0.2.11 or later). Person names are redacted only at
+  library (heuristic mode, 0.2.12 or later: earlier versions took parts of
+  CVE IDs, seeds and long IDs for phone numbers). Person names are redacted only at
   confidence 0.3 or above (`min_confidence={"PERSON": 0.3}`), so its "bare"
   matches (any two capitalized words, such as "Cross-Site Scripting") are left
   alone; names it finds with a title or a label ("Dr. Jane Doe", "Contact: Jane

@@ -69,7 +69,7 @@ except ImportError:  # library not installed in this environment
     _ZHD_TARGETS: Any = None
     _ZHD_THRESHOLDS = False
 else:
-    # Per-type redaction thresholds arrived in 0.2.11 (pyproject requires it).
+    # Per-type redaction thresholds arrived in 0.2.11 (pyproject requires 0.2.12).
     # If an older copy is installed anyway, call without them: that redacts
     # more than needed, never less.
     try:

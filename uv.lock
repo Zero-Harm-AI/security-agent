@@ -323,7 +323,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0,<10" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5" },
-    { name = "zero-harm-ai-detectors", specifier = ">=0.2.11,<0.3" },
+    { name = "zero-harm-ai-detectors", specifier = ">=0.2.12,<0.3" },
 ]
 provides-extras = ["dev"]
 
@@ -410,12 +410,12 @@ wheels = [
 
 [[package]]
 name = "zero-harm-ai-detectors"
-version = "0.2.11"
+version = "0.2.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "regex" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/30/b7/c440983d3bb5a3e56285a884a85bde2563f92dc35df0fccc09e6360adc00/zero_harm_ai_detectors-0.2.11.tar.gz", hash = "sha256:220230f511973ced591de1643f0daec60fdce6c8ee4896b1035f48b122539331", size = 60653, upload-time = "2026-12-11T17:25:26.066Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7b/fa/61f47cbdc3faeaec13bef246f38938981b9d81c36f6a6e508afba3be9f41/zero_harm_ai_detectors-0.2.12.tar.gz", hash = "sha256:003300ebaa7874da79a43ba7575c76222d1b53bbfdb29d1713a5ab4f4d81caae", size = 62074, upload-time = "2026-12-23T19:03:03.593Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/39/992effcff13a83151f90bf521a1c302c0cc93760689d3cbf73edb18d5581/zero_harm_ai_detectors-0.2.11-py3-none-any.whl", hash = "sha256:bc97934e0476afb0721d1b34a9fad905f9054b7af61257501e694e3b03244514", size = 32221, upload-time = "2026-12-11T17:25:24.781Z" },
+    { url = "https://files.pythonhosted.org/packages/00/78/b88c5da6b91879c7632388e891255405b51a65ea981225e7997ec4c248ae/zero_harm_ai_detectors-0.2.12-py3-none-any.whl", hash = "sha256:ff743f17bf40a16bc2a37b3639607d20d72fb881e079d49fda247e2215334fec", size = 32738, upload-time = "2026-12-23T19:03:02.725Z" },
 ]

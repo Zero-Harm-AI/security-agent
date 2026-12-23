@@ -109,6 +109,27 @@ def test_vulnscan_reference_data_is_not_content_scanned(tmp_path):
     assert "555-123-4567" not in web["evidence"]["description"]
 
 
+@pytest.mark.parametrize("text", [
+    "CVE-2024-4439",
+    "Seed: 152875468011893919921171953431234567890",
+    "https://twitter.com/itsecurityco/status/1446136957117943815",
+])
+def test_long_numbers_are_not_phone_numbers(tmp_path, text):
+    # Lab run 2026-12-23 with zero-harm-ai-detectors 0.2.11: each of these ended in
+    # "[REDACTED_PHONE]" (webapp phase, so no reference-data exemption). Fixed in 0.2.12.
+    pytest.importorskip("zero_harm_ai_detectors")
+    store = EvidenceStore(str(tmp_path / "ev"), redact_secrets=True)
+    assert store.scan_text(text) == text
+
+
+@pytest.mark.parametrize("text", ["call 555-123-4567", "https://wa.me/15551234567"])
+def test_phone_numbers_are_still_redacted(tmp_path, text):
+    pytest.importorskip("zero_harm_ai_detectors")
+    store = EvidenceStore(str(tmp_path / "ev"), redact_secrets=True)
+    out = store.scan_text(text)
+    assert "[REDACTED_PHONE]" in out and "5551234567" not in out.replace("-", "")
+
+
 def test_scan_text_asks_the_library_for_a_person_threshold(tmp_path, monkeypatch):
     import security_agent.evidence as evidence_mod
 
