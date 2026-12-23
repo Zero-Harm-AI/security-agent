@@ -59,6 +59,11 @@ PRODUCTS: tuple[Product, ...] = (
     Product("tomcat", "Apache Tomcat", ("apache:tomcat",), (), ("apache tomcat",)),
     Product("jetty", "Jetty", ("eclipse:jetty",), ("jetty",), ("jetty",)),
     Product("werkzeug", "Werkzeug", ("palletsprojects:werkzeug",), ("werkzeug",), ("werkzeug httpd",)),
+    # Content management systems: the core version comes from the CMS check
+    # (vuln_scan.cms_check), not from banners. NVD writes Joomla's product as "joomla\!".
+    Product("wordpress", "WordPress", ("wordpress:wordpress",)),
+    Product("drupal", "Drupal", ("drupal:drupal",)),
+    Product("joomla", "Joomla", ("joomla:joomla\\!",)),
 )
 BY_KEY = {p.key: p for p in PRODUCTS}
 
@@ -237,7 +242,7 @@ def match(cves: Iterable[dict[str, Any]], product: str, version: str) -> list[di
 
 
 def _file_name(cpe: str) -> str:
-    return cpe.replace(":", "__") + ".json"
+    return cpe.replace("\\", "").replace(":", "__") + ".json"
 
 
 @dataclass

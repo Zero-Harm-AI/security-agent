@@ -67,6 +67,7 @@ from ..config import EngagementConfig, VulnScan, endpoint_host, parse_network
 from ..pinned_http import Endpoint, PinnedClient, RateLimiter
 from ..scoped_proxy import Route, ScopedProxy, virtual_authority
 from .base import Component, Finding
+from .cms_check import CmsCheck
 from .tls_check import TlsCheck
 from .zap_active import INJECTION_CWES
 
@@ -170,15 +171,20 @@ def collect_targets(config: EngagementConfig, findings: list[Any]) -> list[ScanT
 
 
 def build_command(command: str, *, templates: str, targets_file: str, resolvers_file: str, output: str,
-                  proxy_url: str, vs: VulnScan, rate: int) -> list[str]:
-    """nuclei argv. Every option that could reach outside the proxy is off or pinned."""
+                  proxy_url: str, vs: VulnScan, rate: int, tags: list[str] | None = None) -> list[str]:
+    """nuclei argv. Every option that could reach outside the proxy is off or pinned.
+
+    ``tags`` filters the templates (``vuln_scan.tags`` by default); an empty
+    list runs every template in ``templates`` (the CMS scan picks its files).
+    """
+    tags = list(vs.tags) if tags is None else tags
     cmd = [
         command,
         "-l", targets_file,
         "-r", resolvers_file,              # A dead loopback resolver: nuclei's own lookups go nowhere.
         "-t", templates,
         "-pt", "http",                     # HTTP templates only: they are the ones the proxy can contain.
-        "-tags", ",".join(vs.tags),
+        *(["-tags", ",".join(tags)] if tags else []),
         *(["-etags", ",".join(vs.exclude_tags)] if vs.exclude_tags else []),
         "-s", ",".join(vs.severities),
         "-proxy", proxy_url,
@@ -245,6 +251,22 @@ def result_taxonomy(cwes: list[str]) -> list[str]:
 
 
 @dataclass
+class NucleiPlan:
+    """What one nuclei run checks: its templates, tags, approval step and wording."""
+
+    what: str
+    step: str
+    description: str
+    templates: Path
+    tags: list[str] | None
+    route_label: str
+    #: Shown in findings instead of ``templates`` (a temporary copy, for example).
+    shown_templates: str = ""
+    max_requests: int = 0
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class NucleiRun:
     returncode: int | None = None
     stopped: str | None = None
@@ -268,7 +290,8 @@ class VulnScanComponent(Component):
         vs = config.vuln_scan
         if not vs.enabled:
             return ()
-        return ((vs.nuclei_command,) if vs.nuclei else ()) + (("nmap",) if vs.tls_check else ())
+        uses_nuclei = vs.nuclei or (vs.cms_check and vs.cms_nuclei)
+        return ((vs.nuclei_command,) if uses_nuclei else ()) + (("nmap",) if vs.tls_check else ())
 
     def run(self, targets: list[str]) -> list[Finding]:
         vs = self.config.vuln_scan
@@ -305,6 +328,8 @@ class VulnScanComponent(Component):
             findings += VersionCheck(self, vs, targets).run()
         if vs.tls_check:
             findings += TlsCheck(self, vs, targets).run()
+        if vs.cms_check:
+            findings += CmsCheck(self, vs, targets).run()
         if vs.nuclei:
             findings += self._nuclei(vs, targets, dropped)
         return findings
@@ -328,40 +353,49 @@ class VulnScanComponent(Component):
                           "include_discovered_services": vs.include_discovered_services,
                           "out_of_scope_services": dropped},
             )]
+        rps = self.config.scope.rate_limit_rps
+        description = (
+            f"Known-vulnerability scan: nuclei runs local templates tagged {', '.join(vs.tags)} "
+            f"(severity {', '.join(vs.severities)}; excluding {', '.join(vs.exclude_tags) or 'nothing'}) "
+            f"against {len(targets)} web service(s): {', '.join(t.url for t in targets)}. Methods "
+            f"{', '.join(m.upper() for m in vs.methods)}, at most {vs.max_requests} requests at {rps}/s, "
+            "through a loopback proxy that only reaches the pinned addresses of these services. "
+            "Templates send real exploit probes (path traversal, injection payloads)."
+        )
+        return self.run_nuclei(vs, targets, NucleiPlan(
+            what="Known-vulnerability scan", step="nuclei_cve_scan", description=description,
+            templates=Path(vs.templates).expanduser(), tags=list(vs.tags), route_label="cve"), dropped)
+
+    def run_nuclei(self, vs: VulnScan, targets: list[ScanTarget], plan: NucleiPlan,
+                   dropped: list[str] | None = None) -> list[Finding]:
+        """Approve, then run nuclei with ``plan``'s templates through the scoped proxy."""
+        what = plan.what
         hosts = list(dict.fromkeys(t.host for t in targets))
         label = ", ".join(hosts)
         rps = self.config.scope.rate_limit_rps
         request = ActionRequest(
-            phase=self.phase, target=label,
-            description=(
-                f"Known-vulnerability scan: nuclei runs local templates tagged {', '.join(vs.tags)} "
-                f"(severity {', '.join(vs.severities)}; excluding {', '.join(vs.exclude_tags) or 'nothing'}) "
-                f"against {len(targets)} web service(s): {', '.join(t.url for t in targets)}. Methods "
-                f"{', '.join(m.upper() for m in vs.methods)}, at most {vs.max_requests} requests at {rps}/s, "
-                "through a loopback proxy that only reaches the pinned addresses of these services. "
-                "Templates send real exploit probes (path traversal, injection payloads)."
-            ),
+            phase=self.phase, target=label, description=plan.description,
             high_impact=True,
             permitted=self.config.permissions.active_scanning,
-            step="nuclei_cve_scan",
+            step=plan.step,
             targets=tuple(hosts),
         )
         if not self.approval.request(request):
-            self.logger.info("vulnscan: skipped the known-vulnerability scan of %s (not approved)", label)
+            self.logger.info("vulnscan: skipped the %s of %s (not approved)", what.lower(), label)
             return []
         if shutil.which(vs.nuclei_command) is None:
             self.logger.warning("vulnscan: %s not found; recording inconclusive", vs.nuclei_command)
             return [Finding(
                 phase=self.phase, target=label,
-                title=f"Known-vulnerability scan not run: nuclei unavailable ({vs.nuclei_command})",
+                title=f"{what} not run: nuclei unavailable ({vs.nuclei_command})",
                 confidence="inconclusive", evidence={"nuclei_command": vs.nuclei_command})]
-        templates = Path(vs.templates).expanduser()
+        templates = plan.templates
         if not templates.exists():
             self.logger.warning("vulnscan: templates folder %s not found; recording inconclusive", templates)
             return [Finding(
                 phase=self.phase, target=label,
-                title=f"Known-vulnerability scan not run: templates folder {vs.templates} not found",
-                confidence="inconclusive", evidence={"templates": vs.templates})]
+                title=f"{what} not run: templates folder {plan.shown_templates or templates} not found",
+                confidence="inconclusive", evidence={"templates": str(plan.shown_templates or templates)})]
 
         findings: list[Finding] = []
         routes: list[Route] = []
@@ -374,7 +408,7 @@ class VulnScanComponent(Component):
             e = t.endpoint
             client = PinnedClient(Endpoint(e.scheme, e.host, e.port, "/"), addresses, self._limiter,
                                   timeout=30)
-            route = Route(virtual_authority(len(routes) + 1, "cve"), client)
+            route = Route(virtual_authority(len(routes) + 1, plan.route_label), client)
             routes.append(route)
             scanned[route.virtual_origin + (urlsplit(t.url).path or "/")] = t
         if not routes:
@@ -382,12 +416,13 @@ class VulnScanComponent(Component):
 
         evidence: dict[str, Any] = {
             "targets": [{"url": t.url, "from": t.sources} for t in scanned.values()],
-            "templates": str(templates), "tags": list(vs.tags), "exclude_tags": list(vs.exclude_tags),
-            "severities": list(vs.severities),
+            "templates": str(plan.shown_templates or templates), "tags": list(plan.tags or []),
+            "exclude_tags": list(vs.exclude_tags), "severities": list(vs.severities),
+            **plan.evidence,
         }
         if dropped:
             evidence["out_of_scope_services"] = dropped
-        proxy = ScopedProxy(routes, methods=vs.methods, max_requests=vs.max_requests,
+        proxy = ScopedProxy(routes, methods=vs.methods, max_requests=plan.max_requests or vs.max_requests,
                             in_window=self.scope.in_time_window, allow_tunnels=True)
         with proxy, tempfile.TemporaryDirectory(prefix="security-agent-nuclei-") as workdir:
             work = Path(workdir)
@@ -399,13 +434,13 @@ class VulnScanComponent(Component):
             cmd = build_command(vs.nuclei_command, templates=str(templates.resolve()),
                                 targets_file=str(targets_file), resolvers_file=str(resolvers_file),
                                 output=str(out_file),
-                                proxy_url=proxy.base_url, vs=vs, rate=rps)
+                                proxy_url=proxy.base_url, vs=vs, rate=rps, tags=plan.tags)
             self.logger.info("vulnscan: running %s (proxy -> %s)", " ".join(cmd),
                              ", ".join(t.url for t in scanned.values()))
             run = self._run_nuclei(cmd, work, out_file, proxy, vs.timeout_seconds)
             evidence["command"] = cmd
 
-        return findings + self._findings(label, run, proxy, evidence)
+        return findings + self._findings(label, run, proxy, evidence, what)
 
     def _run_nuclei(self, cmd: list[str], work: Path, out_file: Path, proxy: ScopedProxy,
                     timeout: int) -> NucleiRun:
@@ -445,8 +480,7 @@ class VulnScanComponent(Component):
         return run
 
     def _findings(self, label: str, run: NucleiRun, proxy: ScopedProxy,
-                  evidence: dict[str, Any]) -> list[Finding]:
-        what = "Known-vulnerability scan"
+                  evidence: dict[str, Any], what: str = "Known-vulnerability scan") -> list[Finding]:
         evidence.update(proxy.summary(), returncode=run.returncode, stopped=run.stopped,
                         duration_seconds=run.seconds, stderr_tail=run.stderr_tail)
         findings: list[Finding] = []

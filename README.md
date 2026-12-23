@@ -14,8 +14,9 @@ Top 10, Schemathesis and a ZAP API scan), with every request held to the scope,
 pinned addresses and rate limit. The vulnscan phase checks the web services
 found for known, published flaws (CVEs) with nuclei templates from a local
 folder, through the same scoped proxy; it can also match the product versions
-banners reveal (OpenSSL, Apache, OpenSSH, ...) against NVD's CVE data, and
-check TLS with nmap's TLS scripts. Reporting compares each run with the
+banners reveal (OpenSSL, Apache, OpenSSH, ...) against NVD's CVE data,
+check TLS with nmap's TLS scripts, and check WordPress, Drupal and Joomla
+sites (core version, plugins and themes seen, exposed pages, user listing). Reporting compares each run with the
 previous one. The agent does not schedule itself: whoever deploys it sets up
 cron, CI or similar, using the pre-approved step list, exit codes and report
 comparison described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
@@ -34,6 +35,7 @@ security-agent/
 │   ├── WEBAPP-ACTIVE-SCAN.md             # ZAP active scan (injection, XSS) behind the scoped proxy
 │   ├── API-SECURITY-CHECKS.md            # API auth/authz checks, Schemathesis, ZAP API scan
 │   ├── CVE-SCAN.md                       # Known vulnerabilities: nuclei, version check (NVD data), TLS check
+│   ├── CMS-CHECKS.md                     # WordPress, Drupal, Joomla: versions, plugins seen, exposed pages
 │   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, report comparison, exit codes
 │   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
 ├── config/
@@ -56,6 +58,7 @@ security-agent/
 │       ├── infrastructure.py    # Implemented: gated nmap -sV on discovered ports
 │       ├── vuln_scan.py         # E1: nuclei CVE templates via the scoped proxy, plus the version check
 │       ├── tls_check.py         # E1: nmap TLS scripts on in-scope TLS ports (part of vulnscan)
+│       ├── cms_check.py         # E2: WordPress/Drupal/Joomla checks on CMS sites only (part of vulnscan)
 │       ├── webapp.py            # Web scans, API checks, AI surface checks
 │       ├── web_crawl.py         # GET-only crawl over pinned addresses, recorded as HAR
 │       ├── zap_passive.py       # ZAP passive rules over the HAR; ZAP kept off the network
@@ -260,7 +263,11 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   a local copy of NVD's CVE data (`security-agent --update-cve-data DIR`); with
   `tls_check: true` it runs nmap's TLS scripts (protocols, ciphers,
   certificate, Heartbleed and similar) on the in-scope TLS ports. See
-  [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md).
+  [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md). With `cms_check: true` it looks for
+  WordPress, Drupal and Joomla and, on those sites only, reads the core
+  version, the plugins and themes seen, exposed pages and listable user
+  names, then runs nuclei's templates for the plugins found (step
+  `nuclei_cms_scan`). See [`docs/CMS-CHECKS.md`](docs/CMS-CHECKS.md).
 - **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
   request budget) and OWASP ZAP runs its passive rules over the recorded

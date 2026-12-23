@@ -152,10 +152,14 @@ ai_surfaces:
 # the start URLs' and VAmPI's origins and the web services nmap identified.
 # Juice Shop and VAmPI are not built around published CVEs, so expect few or
 # no matches. The optional Apache 2.4.49 target in LAB-SETUP section 2 has
-# one: start it, then add urls: ["http://127.0.0.1:8081/"].
+# one: it is listed in urls below.
 vuln_scan:
   enabled: true
   templates: "lab/nuclei-templates"
+  # The optional Apache 2.4.49 (8081) and WordPress (8082) targets from
+  # LAB-SETUP.md. Start them first; a target that is not running only gives
+  # connection errors and inconclusive findings.
+  urls: ["http://127.0.0.1:8081/", "http://127.0.0.1:8082/"]
   include_webapp: true
   include_discovered_services: true
   tags: [cve]
@@ -171,6 +175,10 @@ vuln_scan:
   # TLS check: nmap's TLS scripts on the TLS ports found (see LAB-SETUP.md for
   # an optional TLS test server on 8443).
   tls_check: true
+  # CMS check (docs/CMS-CHECKS.md): Juice Shop and VAmPI are not CMS sites, so
+  # they get only the detection GET. To see it work, start the optional
+  # WordPress target in LAB-SETUP.md (127.0.0.1:8082 in urls above).
+  cms_check: true
 
 require_human_approval: true
 
@@ -178,5 +186,5 @@ require_human_approval: true
 # To try an unattended run (docs/UNATTENDED-RUNS.md), set
 # permissions.active_scanning and require_human_approval to the values the
 # check needs (true / false) and list steps, for example:
-# unattended_approvals: [zap_active_scan, zap_api_scan, api_mass_assignment, nuclei_cve_scan]
+# unattended_approvals: [zap_active_scan, zap_api_scan, api_mass_assignment, nuclei_cve_scan, nuclei_cms_scan]
 unattended_approvals: []

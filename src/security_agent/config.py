@@ -879,6 +879,21 @@ class VulnScan:
     tls_check: bool = False
     #: nmap scripts the TLS check runs; each must be in ``TLS_SCRIPTS``.
     tls_scripts: list[str] = field(default_factory=lambda: list(TLS_SCRIPTS))
+    #: Look for WordPress, Drupal and Joomla on the web services (one GET each).
+    #: Only on the sites where one is found: read the core version (matched
+    #: against ``cve_data`` when set), list the plugins, modules and themes the
+    #: pages show, and check well-known exposed pages and user listing. See
+    #: docs/CMS-CHECKS.md.
+    cms_check: bool = False
+    #: On WordPress sites, also request ``readme.txt`` of the popular plugins
+    #: that nuclei-templates lists (``helpers/wordpress/plugins`` in
+    #: ``templates``), to find plugins the pages do not show.
+    cms_probe_plugins: bool = True
+    #: Run the nuclei templates written for the plugins, modules and themes that
+    #: were found (high impact, step ``nuclei_cms_scan``). Needs ``templates``.
+    cms_nuclei: bool = True
+    #: Cap on the CMS check's own requests per site (nuclei has ``max_requests``).
+    cms_max_requests: int = 400
     #: Local nuclei-templates folder (for example a ``git clone`` of
     #: projectdiscovery/nuclei-templates at a release tag). nuclei never
     #: downloads or updates templates during a run. A missing folder makes the
@@ -1172,8 +1187,16 @@ def vuln_scan_problems(vs: VulnScan, permissions: Permissions) -> list[str]:
         return []
     where = "vuln_scan"
     problems: list[str] = []
-    if not (vs.nuclei or vs.version_check or vs.tls_check):
-        problems.append(f"{where}: turn on nuclei, version_check or tls_check (or set enabled: false).")
+    if not (vs.nuclei or vs.version_check or vs.tls_check or vs.cms_check):
+        problems.append(
+            f"{where}: turn on nuclei, version_check, tls_check or cms_check (or set enabled: false).")
+    if vs.cms_check:
+        if not 1 <= vs.cms_max_requests <= 5000:
+            problems.append(f"{where}.cms_max_requests must be between 1 and 5000.")
+        if (vs.cms_nuclei or vs.cms_probe_plugins) and not vs.templates.strip():
+            problems.append(
+                f"{where}.templates must name a local nuclei-templates folder for cms_nuclei and "
+                "cms_probe_plugins (or turn them off).")
     if vs.tls_check:
         if not vs.tls_scripts:
             problems.append(f"{where}.tls_scripts must list at least one nmap script.")
@@ -1182,9 +1205,9 @@ def vuln_scan_problems(vs: VulnScan, permissions: Permissions) -> list[str]:
                 problems.append(f"{where}.tls_scripts: {script!r} is not one of {', '.join(TLS_SCRIPTS)}.")
     if vs.version_check and not vs.cve_data.strip():
         problems.append(f"{where}.cve_data must name the folder written by --update-cve-data.")
-    if not vs.nuclei:
+    if not (vs.nuclei or (vs.cms_check and vs.cms_nuclei)):
         return problems + _vuln_scan_target_problems(vs)
-    if not vs.templates.strip():
+    if vs.nuclei and not vs.templates.strip():
         problems.append(f"{where}.templates must name a local nuclei-templates folder.")
     command = vs.nuclei_command.strip()
     if not command or command.startswith("-"):

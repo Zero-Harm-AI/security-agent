@@ -105,6 +105,12 @@ vuln_scan:
   cve_data: ""               # folder written by: security-agent --update-cve-data DIR
   fetch_headers: true        # version check: one GET per web service for Server / X-Powered-By
   tls_check: false           # nmap TLS scripts (protocols, ciphers, certificate, Heartbleed)
+  # CMS check (docs/CMS-CHECKS.md): one GET per web service to find WordPress,
+  # Drupal or Joomla; only the sites that run one get the checks below.
+  cms_check: false
+  cms_probe_plugins: true    # WordPress: readme.txt of the popular plugins (needs templates)
+  cms_nuclei: true           # nuclei templates for the add-ons found (high impact: nuclei_cms_scan)
+  cms_max_requests: 400      # the CMS check's own requests per site
 
 # Actions the permissions above do not allow always need human approval.
 # Setting this to true also asks before actions they do allow.
@@ -117,7 +123,7 @@ require_human_approval: true
 # Needs require_human_approval: false. Unknown IDs are refused. IDs:
 #   zap_active_scan, zap_api_scan, schemathesis_writes,
 #   api_function_level_writes, api_mass_assignment,
-#   api_password_guessing, api_lockout_probe, nuclei_cve_scan
+#   api_password_guessing, api_lockout_probe, nuclei_cve_scan, nuclei_cms_scan
 # garak/promptfoo against can_take_actions endpoints can never be listed.
 # See docs/UNATTENDED-RUNS.md.
 unattended_approvals: []

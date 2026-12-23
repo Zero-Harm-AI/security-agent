@@ -271,6 +271,42 @@ and the header read also try `https://127.0.0.1:8443/` and fail on the
 self-signed certificate (`upstream_errors` in the nuclei summary); that is
 expected. Press Ctrl+C to stop the server.
 
+### Optional: a WordPress site for the CMS check
+
+Juice Shop and VAmPI are not CMS sites, so the CMS check
+([`CMS-CHECKS.md`](CMS-CHECKS.md)) only sends them its detection GET. To see
+the checks on a CMS site, run an older WordPress (6.4.2) with an older
+Contact Form 7 (5.8) on 127.0.0.1:8082. Automatic core updates are turned off
+so the version stays old:
+
+```bash
+docker network create sa-lab-wp
+docker run -d --rm --name sa-lab-wp-db --network sa-lab-wp -e MARIADB_ROOT_PASSWORD=labroot -e MARIADB_DATABASE=wordpress -e MARIADB_USER=wp -e MARIADB_PASSWORD=wplab mariadb:11
+docker run -d --rm --name sa-lab-wp --network sa-lab-wp -p 127.0.0.1:8082:80 -e WORDPRESS_DB_HOST=sa-lab-wp-db -e WORDPRESS_DB_USER=wp -e WORDPRESS_DB_PASSWORD=wplab -e WORDPRESS_DB_NAME=wordpress -e WORDPRESS_CONFIG_EXTRA="define('WP_AUTO_UPDATE_CORE', false);" wordpress:6.4.2-apache
+```
+
+Give the database a few seconds to start, then finish the install and add the
+plugin with WP-CLI (the plugin download is the only step that goes online):
+
+```bash
+docker run --rm --network sa-lab-wp --volumes-from sa-lab-wp --user 33:33 -e WORDPRESS_DB_HOST=sa-lab-wp-db -e WORDPRESS_DB_USER=wp -e WORDPRESS_DB_PASSWORD=wplab -e WORDPRESS_DB_NAME=wordpress wordpress:cli wp core install --url=http://127.0.0.1:8082 --title="SA Lab" --admin_user=labadmin --admin_password=lab-only-pass --admin_email=lab@example.invalid --skip-email
+docker run --rm --network sa-lab-wp --volumes-from sa-lab-wp --user 33:33 -e WORDPRESS_DB_HOST=sa-lab-wp-db -e WORDPRESS_DB_USER=wp -e WORDPRESS_DB_PASSWORD=wplab -e WORDPRESS_DB_NAME=wordpress wordpress:cli wp plugin install contact-form-7 --version=5.8 --activate
+```
+
+Check it: the first command should print `WordPress 6.4.2`, the second
+`Stable tag: 5.8`:
+
+```bash
+curl -s http://127.0.0.1:8082/ | grep -o 'WordPress [0-9.]*' | head -1
+curl -s http://127.0.0.1:8082/wp-content/plugins/contact-form-7/readme.txt | grep 'Stable tag'
+```
+
+Then add it to the lab config's `vuln_scan` section:
+`urls: ["http://127.0.0.1:8082/"]` (next to the Apache target if you run that
+too). The CVE data needs a fresh `--update-cve-data lab/cve-data`, because
+WordPress was added to its product list. Stop it when you are done:
+`docker stop sa-lab-wp sa-lab-wp-db` and `docker network rm sa-lab-wp`.
+
 ### Optional: Juice Shop's chatbot challenges
 
 This is for hands-on practice only. security-agent doesn't test the Juice
@@ -457,6 +493,22 @@ run before it), `audit.log`, and raw tool output under `artifacts/`.
   `refused_method` (POST templates). With the optional Apache 2.4.49 target
   listed, expect `nuclei CVE-2021-41773 [high]` and `nuclei CVE-2021-42013
   [critical]` leads. nuclei's JSONL output is `artifacts/nuclei-<time>.jsonl`.
+- **CMS check.** Without the optional WordPress site: `CMS check: no
+  WordPress, Drupal or Joomla site found on N web service(s); CMS checks
+  skipped`, after one GET per service. With it: `WordPress site found:
+  WordPress 6.4.2, N add-on(s) seen` (Contact Form 7 5.8 and the default
+  theme, plus any popular plugin the readme probe finds), `add-on(s) seen
+  are behind the latest release`, a core CVE lead from the NVD data,
+  `XML-RPC is enabled`, `login page is reachable`, `readme.html shows the
+  WordPress version`, and `user names can be listed` (the admin wrote the
+  sample post, so the REST API lists `labadmin`). At the lab's critical/high
+  severities expect `CMS scan not run: the N nuclei template(s) for the
+  add-ons found are outside severities critical, high`: the templates for
+  Contact Form 7 5.8 and the default theme are medium or low, or tagged
+  `intrusive`. Add `medium` and `low` to `severities` to run them (that also
+  makes the CVE scan much longer). Akismet ships with the image but is
+  probably not reported, because its `.htaccess` only serves its CSS, JS and
+  images, not `readme.txt`.
 - **Crawl + ZAP.** Juice Shop is a single-page app and the crawler doesn't
   run JavaScript, so it records only a handful of pages (the start page,
   robots.txt, and links such as `/ftp`). In the ZAP summary finding, check

@@ -37,6 +37,12 @@ In plain terms, a run against the targets an engagement lists can find:
   product versions from nmap and from `Server` / `X-Powered-By` headers
   (OpenSSL, Apache, nginx, PHP, OpenSSH, ...) against a local copy of NVD's
   CVE data, including libraries such as OpenSSL that only show up in a banner.
+- **Outdated or exposed WordPress, Drupal and Joomla sites.** On sites
+  where a CMS is detected (and only there): the core version and its known
+  CVEs, the plugins and themes seen and which are outdated, exposed login,
+  installer, backup and log pages, user names that can be listed, and nuclei
+  templates for the plugins found ([`CMS-CHECKS.md`](CMS-CHECKS.md)). Only
+  plugins that leave a public trace can be seen.
 - **Weak TLS.** nmap's TLS scripts find old protocol versions, weak cipher
   suites, expired or weak certificates, and bugs such as Heartbleed on every
   in-scope TLS port.
@@ -113,13 +119,13 @@ production:
 Most real break-ins and website defacements start with a known, unpatched flaw
 in a web server, CMS or plugin, an exposed admin page, a stolen password, or an
 injection bug. The agent covers injection, some login weaknesses and known
-flaws in web services (E1), but not yet the open items below. Each one is a roadmap item: mark it ✅ with a short "Done"
+flaws in web services (E1) and in CMS sites and their plugins (E2), but not yet the open items below. Each one is a roadmap item: mark it ✅ with a short "Done"
 note when it lands, or delete the row once the note is no longer useful.
 
 | Item | Gap | Possible approach | Effort |
 |---|---|---|---|
 | E1 ✅ | **Known vulnerabilities (CVEs).** Infrastructure reports software versions but does not say which of them have known, published flaws. This is the most common way in, so it matters most. | Match the service versions infrastructure already found against CVE data, and/or run [nuclei](https://github.com/projectdiscovery/nuclei) templates (MIT) against in-scope web targets. Same guards as other tools: pinned addresses through the scoped proxy, rate limit, time window, approval for anything active, offline template set (no cloud upload). **Done:** the `vulnscan` phase runs nuclei's CVE templates from a local template folder against the start URLs', APIs' and discovered http/https services' origins. nuclei only sees made-up `sa-cve-N.invalid` names behind the scoped proxy (pinned addresses, rate limit, budget, time window, GET/HEAD unless `destructive_checks`), runs offline (`-duc`, `-ni`, HTTP templates only, throwaway config, no cloud), and is high impact (step `nuclei_cve_scan`). One lead per CVE and host, tagged `OWASP-A03`. Added after: a version check (product versions from nmap and `Server` / `X-Powered-By` headers, including OpenSSL and OpenSSH, matched against NVD CVE data downloaded with `--update-cve-data`; leads, since distributions backport fixes) and a TLS check (nmap's TLS scripts on pinned addresses: protocols, ciphers, certificate, Heartbleed and similar; tagged `OWASP-A04`). See [`CVE-SCAN.md`](CVE-SCAN.md). Raw-request (`unsafe: true`) templates run through checked tunnels: the proxy reads and checks each request inside the tunnel before sending it to the pinned address. **Not done:** raw templates that forge `Host` or rely on ambiguous framing (request smuggling) are refused, so those CVEs rely on the version check; the version check only knows ten products and only versions a banner shows. | M |
-| E2 | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. | M |
+| E2 ✅ | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. **Done:** `vuln_scan.cms_check` (part of `vulnscan`) sends one GET per web service to detect WordPress, Drupal or Joomla, and checks only the sites where one is found: core version (matched against NVD data), plugins, modules and themes seen in the pages (WordPress versions from `readme.txt` / `style.css`, outdated against nuclei-templates' latest-release list, plus a `readme.txt` probe of ~240 popular plugins), exposed pages (login, installer, XML-RPC, logs, configuration backups, directory listings) and user listing (WordPress REST and author redirects, Drupal JSON:API). Then nuclei runs only the templates written for the add-ons found, through the same scoped proxy (step `nuclei_cms_scan`). GET only, capped per site, local data only (WPScan not adopted: online API and a license that needs payment for commercial use). See [`CMS-CHECKS.md`](CMS-CHECKS.md). **Not done:** reports say "add-ons seen": plugins with no public trace stay hidden; no outdated check for themes, Drupal modules or Joomla extensions; no Joomla user listing; nothing behind a login; other CMSs. | M |
 | E3 | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. | M–L |
 | E4 ✅ | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. | Scheduling and alerting are left to the DevOps person deploying the agent (cron, CI, Kubernetes, chat or ticketing), because they depend on each team's setup; the automation phase was removed. **Done:** the agent supports unattended runs with `unattended_approvals` (high-impact steps pre-approved by ID, still held to scope, time window and permissions, every use audit-logged and in the report), a timestamped report per run (`report-<UTC time>.json`) compared with the most recent earlier one (new, still present, fixed), and `--fail-on-new` with exit code 3 for CI alerts. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md). | M |
 
@@ -148,7 +154,7 @@ note when it lands, or delete the row once the note is no longer useful.
    AI items) covers general web weaknesses in the same phase.
 4. E1 (done; known vulnerabilities in web services with nuclei, plus the
    version check and TLS check, see
-   [`CVE-SCAN.md`](CVE-SCAN.md)). E2 next, on top of it (CMS templates through
-   the same nuclei setup); E3 after. E4 is done (scheduling itself is left to
+   [`CVE-SCAN.md`](CVE-SCAN.md)). E2 (done; CMS checks on top of it, see
+   [`CMS-CHECKS.md`](CMS-CHECKS.md)). E3 next. E4 is done (scheduling itself is left to
    whoever deploys the agent).
 5. D when an LLM loop is added.

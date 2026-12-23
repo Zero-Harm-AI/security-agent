@@ -18,6 +18,15 @@ reporting phase. Redaction has two layers:
    ("Contact: Jane Doe") are still redacted, as is every other PII and secret
    type at any confidence.
 
+   Known-vulnerability reference data is not content-scanned: in ``vulnscan``
+   findings, the title and the evidence keys in ``REFERENCE_KEYS`` (CVE lists,
+   CWE IDs, template names, descriptions, references) come from local NVD data
+   and nuclei templates, not from the target, and the detector mistook parts
+   of CVE IDs for phone numbers (``CVE-2024-4439`` became
+   ``CVE-2[REDACTED_PHONE]``). Key-name masking still applies to them. What
+   the target sent (matched URLs, extracted values, banners, tool stderr, user
+   names) is still scanned.
+
 If the detector library cannot be imported, layer 2 is unavailable. The agent's
 preflight refuses to run in that state unless the engagement sets
 ``reporting.allow_unscanned_report: true``, and the report records
@@ -88,6 +97,13 @@ _REDACTED = "***REDACTED***"
 # ("Name:", "From:" ...; 0.45) and "bare" (two capitalized words; 0.2). Only
 # the bare tier falls below this; see the module docstring.
 PERSON_MIN_CONFIDENCE = 0.3
+#: Phases whose titles and ``REFERENCE_KEYS`` evidence come from local reference data.
+REFERENCE_PHASES = frozenset({"vulnscan"})
+#: Evidence keys holding NVD / nuclei-template data, not target content.
+REFERENCE_KEYS = frozenset({
+    "cves", "cve", "cwe", "cpe", "cvss_score", "epss_score", "highest_cvss", "highest_severity",
+    "severity", "name", "description", "references", "remediation", "tags", "template_id", "product",
+})
 _CONFIDENCE_ORDER = ("confirmed", "lead", "inconclusive")
 
 
@@ -163,8 +179,33 @@ class EvidenceStore:
             return self.scan_text(obj)
         return obj
 
+    def _mask_only(self, obj: Any) -> Any:
+        """Key-name masking without content scanning (for local reference data)."""
+        if isinstance(obj, dict):
+            return {k: _REDACTED if self._redact and is_sensitive_key(k) else self._mask_only(v)
+                    for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [self._mask_only(v) for v in obj]
+        return obj
+
+    def _redact_finding(self, record: dict[str, Any]) -> dict[str, Any]:
+        if record.get("phase") not in REFERENCE_PHASES:
+            return self._redact_value(record)
+        out = self._redact_value({k: v for k, v in record.items() if k not in ("title", "evidence")})
+        out["title"] = self._mask_only(record.get("title"))
+        evidence = record.get("evidence")
+        if isinstance(evidence, dict):
+            out["evidence"] = {
+                k: _REDACTED if self._redact and is_sensitive_key(k)
+                else self._mask_only(v) if k in REFERENCE_KEYS else self._redact_value(v)
+                for k, v in evidence.items()
+            }
+        else:
+            out["evidence"] = self._redact_value(evidence)
+        return {k: out[k] for k in record}
+
     def to_dicts(self) -> list[dict[str, Any]]:
-        return [self._redact_value(asdict(f)) for f in self._findings]
+        return [self._redact_finding(asdict(f)) for f in self._findings]
 
     def counts(self) -> dict[str, int]:
         counts = dict.fromkeys(_CONFIDENCE_ORDER, 0)

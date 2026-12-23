@@ -207,7 +207,7 @@ def test_tls_check_config():
     assert problems == ["vuln_scan.tls_scripts: 'sslv2-drown' is not one of " + ", ".join(TLS_SCRIPTS) + "."]
     assert vuln_scan_problems(VulnScan(enabled=True, nuclei=False, tls_check=True, tls_scripts=[]), perms) == [
         "vuln_scan.tls_scripts must list at least one nmap script."]
-    assert "turn on nuclei, version_check or tls_check" in vuln_scan_problems(
+    assert "turn on nuclei, version_check, tls_check or cms_check" in vuln_scan_problems(
         VulnScan(enabled=True, nuclei=False), perms)[0]
     assert VulnScanComponent.tools_for(SimpleNamespace(vuln_scan=VulnScan(enabled=True, tls_check=True))) == (
         "nuclei", "nmap")

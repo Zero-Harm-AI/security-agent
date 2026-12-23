@@ -147,13 +147,16 @@ Two optional checks run in the same phase. The *version check* matches the
 product versions nmap and the `Server` / `X-Powered-By` headers reveal (such
 as `OpenSSL/1.0.2k`) against a local copy of NVD's CVE data. The *TLS check*
 runs nmap's TLS scripts (old protocols, weak ciphers, certificate, Heartbleed)
-on the pinned addresses of the TLS ports found.
-Guide: [`CVE-SCAN.md`](CVE-SCAN.md).
+on the pinned addresses of the TLS ports found. The *CMS check* finds
+WordPress, Drupal and Joomla sites and checks only those: core version,
+plugins and themes seen, exposed pages, listable user names, and nuclei
+templates for the plugins found.
+Guides: [`CVE-SCAN.md`](CVE-SCAN.md), [`CMS-CHECKS.md`](CMS-CHECKS.md).
 
 **Asks first?** Always for nuclei: the templates send real exploit probes, so
-it is high impact (step `nuclei_cve_scan` can be pre-approved for unattended
-runs). The header read and the TLS check ask unless `active_scanning` is
-permitted.
+it is high impact (steps `nuclei_cve_scan` and `nuclei_cms_scan` can be
+pre-approved for unattended runs). The header read, the TLS check and the CMS
+check's own GETs ask unless `active_scanning` is permitted.
 
 **You get:** one *lead* per CVE and host, with the CVE and CWE IDs, CVSS
 score and matched URL, plus a summary with the proxy's counts; a lead per

@@ -268,4 +268,4 @@ def test_version_check_config():
     problems = vuln_scan_problems(VulnScan(enabled=True, nuclei=False, version_check=True), Permissions())
     assert any("cve_data must name" in p for p in problems)
     problems = vuln_scan_problems(VulnScan(enabled=True, nuclei=False), Permissions())
-    assert any("turn on nuclei, version_check or tls_check" in p for p in problems)
+    assert any("turn on nuclei, version_check, tls_check or cms_check" in p for p in problems)
