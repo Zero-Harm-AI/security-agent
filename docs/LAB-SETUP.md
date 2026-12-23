@@ -237,8 +237,11 @@ curl -s --path-as-is "http://127.0.0.1:8081/icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/
 Then add it to the lab config's `vuln_scan` section:
 `urls: ["http://127.0.0.1:8081/"]`. The CVE-2021-41773 template (plain
 requests) and the CVE-2021-42013 template (raw requests through a checked
-tunnel) should both match. Its `Server: Apache/2.4.49 (Unix)` header also
-gives a version check lead listing both CVEs. Stop it when you are done
+tunnel) both match: **lab-verified on 2026-12-22** with this container and
+`config/engagement.lab.unattended.yaml` (see
+[CVE-SCAN.md](CVE-SCAN.md#raw-request-templates-checked-tunnels)). Its
+`Server: Apache/2.4.49 (Unix)` header also gives a version check lead listing
+both CVEs. Stop it when you are done
 (`docker stop sa-lab-httpd`): it serves `/etc/passwd` to anyone who asks.
 
 ### Optional: a TLS server for the TLS check

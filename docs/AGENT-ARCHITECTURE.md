@@ -451,7 +451,7 @@ under in the summary finding:
 | --- | --- | --- |
 | 403 | A site that is not one of this run's made-up names (a plain request or a `CONNECT`) | `refused_outside_scope` (with up to 20 `outside_examples`) |
 | 403 | A `CONNECT` tunnel to one of this run's made-up names, for ZAP or Schemathesis (nuclei gets a checked tunnel) | `refused_tunnel` (`tunnel_refusal_examples`) |
-| 400 / 403 / 411 / 413 / 431 | Inside a checked tunnel: a request the proxy cannot frame unambiguously or whose `Host` names another site; the tunnel is then closed | `refused_tunnel` (`tunnel_refusal_examples` with the reason) |
+| 400 / 403 / 411 / 413 / 431 | Inside a checked tunnel: a request the proxy cannot frame unambiguously or whose `Host` names another site; the tunnel is then closed | `refused_tunnel` (`tunnel_refusal_examples`: reason, request, service and count) |
 | 405 | A method not in the run's `methods` | `refused_method` (`method_examples`) |
 | 403 | The real URL matches a `skip_url_patterns` entry | `refused_skip_pattern` (`skip_examples`) |
 | 429 | `max_requests` used up or time window closed; the agent then stops the tool | `refused_budget_or_window`, `budget_exhausted` |

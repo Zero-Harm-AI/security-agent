@@ -126,7 +126,9 @@ def test_tunnel_to_a_routed_site_is_refused_unless_allowed(upstream):
     assert upstream.seen == []
     assert proxy.refused_tunnel == 2 and proxy.outside_count == 0
     assert proxy.summary()["refused_tunnel"] == 2
-    assert proxy.tunnel_refusal_examples[0] == "tunnels not allowed: CONNECT sa-target-1.invalid:80"
+    assert proxy.tunnel_refusal_examples == [
+        f"tunnels not allowed: CONNECT sa-target-1.invalid:80 ({DOMAIN}:{upstream.port}) x1",
+        f"tunnels not allowed: CONNECT sa-target-1.invalid ({DOMAIN}:{upstream.port}) x1"]
     assert proxy.tunnels_opened == 0
 
 
@@ -380,3 +382,23 @@ def test_upstream_errors_keep_examples():
     with ScopedProxy([Route(virtual_authority(1), client)], methods=["GET"], max_requests=5) as proxy:
         assert _send(proxy, "GET", "http://sa-target-1.invalid/a?b=1")[0] == 502
     assert proxy.summary()["upstream_error_examples"] == [f"ConnectionRefusedError: GET http://{DOMAIN}:{port}/a?b=1"]
+
+
+def test_tunnel_refusal_examples_name_the_service_and_count_repeats(upstream):
+    # nuclei runs each template once per service: the same refusal repeats per service.
+    other = Upstream()
+    try:
+        client = PinnedClient(Endpoint("http", "other.example.com", other.port, "/"), ["127.0.0.1"],
+                              RateLimiter(1000))
+        routes = [_route(upstream), Route(virtual_authority(2), client)]
+        bad = b"GET /x HTTP/1.1\r\nHost: evil.example.net\r\n\r\n"
+        with ScopedProxy(routes, methods=["GET"], max_requests=10, allow_tunnels=True) as proxy:
+            for _ in range(2):
+                _tunnel(proxy, bad)
+            _tunnel(proxy, bad, authority=b"sa-target-2.invalid:80")
+    finally:
+        other.close()
+    assert proxy.refused_tunnel == 3
+    assert proxy.summary()["tunnel_refusal_examples"] == [
+        f"Host header names another site: GET /x ({DOMAIN}:{upstream.port}) x2",
+        f"Host header names another site: GET /x (other.example.com:{other.port}) x1"]

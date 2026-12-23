@@ -306,7 +306,8 @@ class ScopedProxy:
         self.tunnels_opened = 0
         self.tunnel_requests = 0
         self.tunnel_examples: list[str] = []
-        self.tunnel_refusal_examples: list[str] = []
+        #: Refused tunnels and tunnelled requests: "reason: METHOD target (service)" -> count.
+        self._tunnel_refusals: dict[str, int] = {}
         #: Tunnels closed because the target sent more than ``MAX_TUNNEL_RESPONSE_BYTES``.
         self.tunnel_responses_cut = 0
         self._lock = threading.Lock()
@@ -370,7 +371,7 @@ class ScopedProxy:
             "refused_budget_or_window": self.refused_budget, "budget_exhausted": self.exhausted,
             "refused_outside_scope": self.outside_count, "outside_examples": list(self.outside),
             "refused_tunnel": self.refused_tunnel,
-            "tunnel_refusal_examples": list(self.tunnel_refusal_examples),
+            "tunnel_refusal_examples": self.tunnel_refusal_examples,
             "tunnels_opened": self.tunnels_opened, "tunnel_requests": self.tunnel_requests,
             "tunnel_examples": list(self.tunnel_examples), "tunnel_responses_cut": self.tunnel_responses_cut,
             "max_requests": self.max_requests, "methods": sorted(self.methods),
@@ -422,7 +423,7 @@ class ScopedProxy:
                 return self._tunnel(h, tunnel_route)
             with self._lock:
                 self.refused_tunnel += 1
-                self._example(self.tunnel_refusal_examples, f"tunnels not allowed: CONNECT {h.path}")
+                self._count_refusal(f"tunnels not allowed: CONNECT {h.path}", tunnel_route)
             return self._reply(h, 403, b"refused: tunnels are not allowed; send plain proxy requests\n")
         route, path = (None, "") if method == "CONNECT" else self._route_for(h.path)
         if route is None:
@@ -471,6 +472,23 @@ class ScopedProxy:
                 value = self._virtual_location(value)
             out.append((name, value))
         self._reply(h, resp.status, resp.body, out)
+
+    @property
+    def tunnel_refusal_examples(self) -> list[str]:
+        """Distinct tunnel refusals with the service and how often each happened.
+
+        The same template runs once per service, so a count per service makes the
+        examples add up to ``refused_tunnel`` (unless more than ``MAX_EXAMPLES``
+        distinct ones were seen).
+        """
+        with self._lock:
+            return [f"{key} x{count}" for key, count in self._tunnel_refusals.items()]
+
+    def _count_refusal(self, example: str, route: Route) -> None:
+        """Count a tunnel refusal under its example (call with the lock held)."""
+        key = f"{example[:200]} ({route.real_host_header})"
+        if key in self._tunnel_refusals or len(self._tunnel_refusals) < MAX_EXAMPLES:
+            self._tunnel_refusals[key] = self._tunnel_refusals.get(key, 0) + 1
 
     @staticmethod
     def _example(examples: list[str], example: str) -> None:
@@ -534,8 +552,8 @@ class ScopedProxy:
                 except _TunnelRefusal as exc:
                     with self._lock:
                         self.refused_tunnel += 1
-                        self._example(self.tunnel_refusal_examples,
-                                      f"{exc.reason}: {exc.example}" if exc.example else exc.reason)
+                        self._count_refusal(f"{exc.reason}: {exc.example}" if exc.example else exc.reason,
+                                            route)
                     refusal = (exc.status, f"refused: {exc.reason}\n".encode(), [])
                     break
                 except OSError:  # Includes the client timeout.
