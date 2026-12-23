@@ -166,6 +166,19 @@ class PinnedClient:
         assert last is not None  # noqa: S101 - addresses is non-empty
         raise last
 
+    def open_socket(self) -> socket.socket:
+        """Connect to the first pinned address that answers (TLS-wrapped for https).
+
+        For callers that write their own request bytes, such as the scoped
+        proxy's checked tunnels. They must call ``limiter.wait()`` before each
+        request and close the socket.
+        """
+        conn = self._connection()
+        sock = conn.sock
+        conn.sock = None
+        assert sock is not None  # noqa: S101 - _connection always connects
+        return sock
+
     def open(
         self, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:

@@ -44,7 +44,7 @@ from tests._helpers import fake_resolver, make_config, make_deps
 DOMAIN = "staging.example.com"
 
 FAKE_NUCLEI = r'''
-import http.client, json, os, sys
+import http.client, json, os, socket, sys
 from urllib.parse import urlsplit
 
 args = sys.argv[1:]
@@ -66,6 +66,26 @@ def send(method, url):
     finally:
         conn.close()
 
+def raw(base, request):
+    """Like nuclei's raw (unsafe: true) templates: CONNECT, then hand-written bytes."""
+    authority = urlsplit(base).netloc
+    with socket.create_connection((proxy.hostname, proxy.port), timeout=5) as s:
+        s.sendall(f"CONNECT {authority}:80 HTTP/1.1\r\nHost: {authority}:80\r\n\r\n".encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += s.recv(1)
+        if b" 200 " not in head.split(b"\r\n")[0]:
+            return head.decode()
+        s.sendall(request.replace("{{Hostname}}", authority).encode())
+        s.shutdown(socket.SHUT_WR)
+        data = b""
+        while chunk := s.recv(65536):
+            data += chunk
+        return data.decode("utf-8", "replace")
+
+RAW_GET = "GET /icons/.%%32%65/.%%32%65/etc/passwd HTTP/1.1\r\nHost: {{Hostname}}\r\n\r\n"
+RAW_POST = ("POST /cgi-bin/.%%32%65/bin/sh HTTP/1.1\r\nHost: {{Hostname}}\r\nContent-Length: 2\r\n\r\nid")
+
 results = []
 for base in targets:
     for _ in range(int(opts.get("repeat", 1))):
@@ -84,10 +104,14 @@ for base in targets:
             })
     send("POST", base + "cgi-bin/sh")            # refused by the method filter
     send("GET", "http://oast.example.org/x")     # refused: outside the routes
-    conn = http.client.HTTPConnection(proxy.hostname, proxy.port, timeout=5)
-    conn.request("CONNECT", urlsplit(base).netloc + ":80")  # raw template: refused tunnel
-    conn.getresponse().read()
-    conn.close()
+    if "root:x:0:0:" in raw(base, RAW_GET):       # raw template: through a checked tunnel
+        results.append({
+            "template-id": "CVE-2021-42013", "type": "http", "host": base,
+            "matched-at": base + "icons/.%%32%65/.%%32%65/etc/passwd", "matcher-name": "LFI",
+            "info": {"name": "Apache 2.4.49/2.4.50 - Path Traversal", "severity": "critical",
+                     "tags": ["cve", "lfi"], "classification": {"cve-id": ["cve-2021-42013"]}},
+        })
+    raw(base, RAW_POST)                          # inside the tunnel, still refused by the method filter
 with open(opt("-o"), "w") as fh:
     for r in results:
         fh.write(json.dumps(r) + "\n")
@@ -204,9 +228,11 @@ def test_scan_goes_only_through_the_scoped_proxy(tmp_path, target, nuclei):
     assert argv[argv.index("-r") + 1].endswith("resolvers.txt")
     assert not Path(targets_file).exists()  # the work folder is removed afterwards
     # The target got the probe at its pinned address with its real Host header, GET only.
-    assert [r["method"] for r in target.requests] == ["GET"]
-    assert target.requests[0]["host"] == f"{DOMAIN}:{target.port}"
+    assert [r["method"] for r in target.requests] == ["GET", "GET"]
+    assert {r["host"] for r in target.requests} == {f"{DOMAIN}:{target.port}"}
     assert target.requests[0]["path"] == "/icons/.%2e/%2e%2e/etc/passwd"
+    # The raw template's bytes arrived as written (no re-encoding), with the real Host.
+    assert target.requests[1]["path"] == "/icons/.%%32%65/.%%32%65/etc/passwd"
 
     cve = by_title(findings, "nuclei CVE-2021-41773 [high]: Apache 2.4.49")
     assert cve.target == DOMAIN and cve.confidence == "lead"
@@ -215,11 +241,17 @@ def test_scan_goes_only_through_the_scoped_proxy(tmp_path, target, nuclei):
     assert cve.evidence["cvss_score"] == 7.5
     assert cve.evidence["instances"][0]["matched_at"].startswith(target.base + "/icons/")
 
-    summary = by_title(findings, "Known-vulnerability scan completed: 1 known vulnerability finding(s)")
+    summary = by_title(findings, "Known-vulnerability scan completed:")
     assert summary.confidence == "lead"
-    assert summary.evidence["requests_forwarded"] == 1
-    assert summary.evidence["refused_method"] == 1 and "method_note" in summary.evidence
-    assert summary.evidence["refused_tunnel"] == 1 and "tunnel_note" in summary.evidence
+    assert summary.title.startswith("Known-vulnerability scan completed: 2 ")
+    assert summary.evidence["requests_forwarded"] == 2
+    assert summary.evidence["refused_method"] == 2 and "method_note" in summary.evidence
+    assert summary.evidence["method_examples"] == ["POST /cgi-bin/sh", "POST /cgi-bin/.%%32%65/bin/sh"]
+    assert summary.evidence["tunnels_opened"] == 2 and summary.evidence["tunnel_requests"] == 1
+    assert summary.evidence["refused_tunnel"] == 0
+    assert summary.evidence["tunnel_note"].startswith("1 request(s) from raw-request templates")
+    raw = by_title(findings, "nuclei CVE-2021-42013 [critical]")
+    assert raw.evidence["instances"][0]["matched_at"] == target.base + "/icons/.%%32%65/.%%32%65/etc/passwd"
     assert summary.evidence["targets"] == [{"url": target.base + "/", "from": ["vuln_scan.urls"]}]
     assert Path(summary.evidence["artifact"]).read_text().count("CVE-2021-41773") >= 1
     assert "sa-cve-1.invalid" not in Path(summary.evidence["artifact"]).read_text()

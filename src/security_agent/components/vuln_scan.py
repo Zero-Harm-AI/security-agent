@@ -17,9 +17,17 @@ scan:
 - **Scoped proxy.** nuclei is given only virtual ``sa-cve-N.invalid`` origins
   and ``-proxy`` pointing at a ``ScopedProxy`` on 127.0.0.1, which forwards
   each request to the origin's pinned, in-scope address with the real
-  ``Host`` header and TLS name. Anything else (other hosts, ``CONNECT``) is
-  refused and reported. ``.invalid`` never resolves, so a request that
-  skipped the proxy would reach nothing.
+  ``Host`` header and TLS name. Anything else (other hosts, ``CONNECT`` to
+  them) is refused and reported. ``.invalid`` never resolves, so a request
+  that skipped the proxy would reach nothing.
+- **Raw templates through checked tunnels.** Templates with ``unsafe: true``
+  send hand-written request bytes, so nuclei opens a ``CONNECT`` tunnel to
+  the virtual origin. The proxy accepts that only for the routed virtual
+  names and reads every request out of the tunnel: each one must be framed
+  unambiguously, carry the virtual (or real) ``Host``, and pass the same
+  method, skip-pattern, budget and rate checks before its bytes are written
+  to the pinned address. The request bytes otherwise reach the target as the
+  template wrote them; that is what these templates test.
 - **Methods, rate, budget, time window.** Only ``methods`` (GET and HEAD by
   default) are forwarded, at the engagement's rate. After ``max_requests``,
   when the time window closes, or at ``timeout_seconds`` nuclei is stopped
@@ -380,7 +388,7 @@ class VulnScanComponent(Component):
         if dropped:
             evidence["out_of_scope_services"] = dropped
         proxy = ScopedProxy(routes, methods=vs.methods, max_requests=vs.max_requests,
-                            in_window=self.scope.in_time_window)
+                            in_window=self.scope.in_time_window, allow_tunnels=True)
         with proxy, tempfile.TemporaryDirectory(prefix="security-agent-nuclei-") as workdir:
             work = Path(workdir)
             targets_file = work / "targets.txt"
@@ -468,11 +476,14 @@ class VulnScanComponent(Component):
         complete = run.stopped is None and run.returncode == 0 and not proxy.errors
         if run.stopped is None and run.returncode not in (0, None):
             evidence["note"] = "nuclei exited with an error; see stderr_tail."
-        if proxy.refused_tunnel:
-            evidence["tunnel_note"] = (
-                f"{proxy.refused_tunnel} request(s) from raw-request templates (unsafe: true) asked for a "
-                "CONNECT tunnel, which the proxy refuses because a tunnel would skip its checks; those "
-                "templates could not check their target.")
+        if proxy.tunnel_requests or proxy.refused_tunnel:
+            note = (f"{proxy.tunnel_requests} request(s) from raw-request templates (unsafe: true) went "
+                    f"through {proxy.tunnels_opened} checked tunnel(s) to the pinned address(es).")
+            if proxy.refused_tunnel:
+                note += (f" {proxy.refused_tunnel} were refused because the proxy could not frame them "
+                         "unambiguously or they named another Host (see tunnel_refusal_examples); those "
+                         "templates could not check their target.")
+            evidence["tunnel_note"] = note
         if proxy.refused_method:
             evidence["method_note"] = (
                 f"{proxy.refused_method} request(s) used a method the engagement does not allow; those "

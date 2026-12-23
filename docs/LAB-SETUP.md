@@ -214,19 +214,32 @@ run the `createdb` and book commands again before the next one.
 ### Optional: a web server with a known CVE
 
 Juice Shop and VAmPI are not built around published CVEs, so the nuclei scan
-usually finds little there. To see a match, run Apache httpd 2.4.49, which has
-the path traversal CVE-2021-41773, from Vulhub's image:
+usually finds little there. To see a match, run Apache httpd 2.4.49 set up
+the way Vulhub's CVE-2021-41773 environment sets it up. The image
+`vulhub/httpd:2.4.49` on its own is **not** enough: it is plain Apache with
+the default configuration, which blocks the traversal, so the CVE templates
+find nothing (that is what the 2026-12-21 lab run showed). Build the
+environment's image, which grants access to `/`, adds the `/icons/` alias and
+turns on CGI:
 
 ```bash
-docker run --rm -p 127.0.0.1:8081:80 vulhub/httpd:2.4.49
+docker build -t sa-lab-httpd-2.4.49 "https://github.com/vulhub/vulhub.git#master:httpd/CVE-2021-41773"
+docker run -d --rm --name sa-lab-httpd -p 127.0.0.1:8081:80 sa-lab-httpd-2.4.49
+```
+
+Check that it answers as expected before a run; the first line should start
+with `root:x:0:0`:
+
+```bash
+curl -s --path-as-is "http://127.0.0.1:8081/icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd" | head -1
 ```
 
 Then add it to the lab config's `vuln_scan` section:
-`urls: ["http://127.0.0.1:8081/"]`. This target has not been run in the lab
-yet; the matching template was checked against a stand-in server that answers
-the same way. Its `Server: Apache/2.4.49 (Unix)` header should also give a
-version check lead listing CVE-2021-41773. Stop it when you are done: it
-serves `/etc/passwd` to anyone who asks.
+`urls: ["http://127.0.0.1:8081/"]`. The CVE-2021-41773 template (plain
+requests) and the CVE-2021-42013 template (raw requests through a checked
+tunnel) should both match. Its `Server: Apache/2.4.49 (Unix)` header also
+gives a version check lead listing both CVEs. Stop it when you are done
+(`docker stop sa-lab-httpd`): it serves `/etc/passwd` to anyone who asks.
 
 ### Optional: a TLS server for the TLS check
 
@@ -312,7 +325,21 @@ docker ps
 ```
 
 `docker ps` lists the lab containers. Each one's ports should read
-`127.0.0.1:...->...`, never `0.0.0.0:...`.
+`127.0.0.1:...->...`, never `0.0.0.0:...`. For example, with every target
+from section 2 running, including the optional Apache 2.4.49 server:
+
+```text
+CONTAINER ID   IMAGE                   COMMAND                  CREATED        STATUS                PORTS                                          NAMES
+315f0ad706be   sa-lab-httpd-2.4.49     "httpd-foreground"       14 hours ago   Up 14 hours           127.0.0.1:8081->80/tcp                         sa-lab-httpd
+e6e9838b96b7   erev0s/vampi:latest     "python app.py"          7 days ago     Up 7 days             127.0.0.1:5002->5000/tcp                       nice_meitner
+27e613042ba9   dvmcp                   "./startup.sh"           7 days ago     Up 7 days (healthy)   8081/tcp, 127.0.0.1:9001-9015->9001-9015/tcp   relaxed_buck
+91017c26afba   bkimminich/juice-shop   "/nodejs/bin/node /j…"   7 days ago     Up 7 days             127.0.0.1:3000->3000/tcp                       beautiful_goldberg
+```
+
+The IDs, names and times will differ. The `8081/tcp` on the DVMCP line is a
+port inside that container that is not published, so it does not clash with
+the Apache server on `127.0.0.1:8081`. Ollama is not in the list: it runs on
+the Mac itself, not in Docker.
 
 **Juice Shop.** The first `docker run` pulls the image from Docker Hub, which
 takes a minute. When it's up, open <http://127.0.0.1:3000/> or check from
@@ -421,10 +448,12 @@ run before it), `audit.log`, and raw tool output under `artifacts/`.
   plus any other web service nmap identified on 127.0.0.1, GET and HEAD only, at 5
   requests/s: about 2,300 requests per service, some 15 minutes in all.
   Expect few or no CVE findings on these two apps. In the summary finding,
-  check `refused_outside_scope` (should be 0), `refused_tunnel` (raw-request
-  templates, refused on purpose) and `refused_method` (POST templates). With
-  the optional Apache 2.4.49 target listed, expect a `nuclei CVE-2021-41773
-  [high]` lead. nuclei's JSONL output is `artifacts/nuclei-<time>.jsonl`.
+  check `refused_outside_scope` (should be 0), `tunnel_requests` (raw-request
+  templates sent through checked tunnels), `refused_tunnel` (raw requests the
+  proxy refused, with reasons in `tunnel_refusal_examples`) and
+  `refused_method` (POST templates). With the optional Apache 2.4.49 target
+  listed, expect `nuclei CVE-2021-41773 [high]` and `nuclei CVE-2021-42013
+  [critical]` leads. nuclei's JSONL output is `artifacts/nuclei-<time>.jsonl`.
 - **Crawl + ZAP.** Juice Shop is a single-page app and the crawler doesn't
   run JavaScript, so it records only a handful of pages (the start page,
   robots.txt, and links such as `/ftp`). In the ZAP summary finding, check

@@ -51,6 +51,8 @@ steps, under the strict rule in [section 6](#6-design-rule-plan-then-execute-for
 | **Finding** | Something the agent noticed, with evidence. Each one is *confirmed*, a *lead* (worth a human look), or *inconclusive* (the check could not finish or could not decide). |
 | **Evidence** | The saved files a finding is based on: scan output, recorded traffic, tool reports. |
 | **Proxy** | A program that sits between a tool and the network and passes traffic on, or refuses to. |
+| **Forward proxy** | A proxy the tool *knows* it is using: the tool is told "send everything through 127.0.0.1:port" and names the site it wants in each request. |
+| **Reverse proxy** | A proxy the tool does *not* know about: the tool is told the proxy's address *is* the site, and the proxy decides where each request really goes. |
 | **Loopback** | The address `127.0.0.1`, which only the same computer can reach. Every helper the agent runs listens there. |
 | **Taxonomy tag** | A standard label on a finding, such as `OWASP-API01` (broken object-level authorization), so findings can be grouped by well-known risk lists. |
 
@@ -283,9 +285,42 @@ check.
 | **Relay** (`ai_llm.py`) | garak, promptfoo | Yes | The one configured LLM URL, whatever path the tool asks for | Pinned address, rate limit, `max_requests` (shared by both), time window; for promptfoo it also builds the request and adds the API key itself |
 | **Scoped proxy** (`scoped_proxy.py`) | nuclei, ZAP active scan, ZAP API scan, Schemathesis | Yes | Only the pinned in-scope sites of that check | Allowed methods (others get 405), skip patterns such as `/logout` (403), request budget and time window (429), everything else refused (403) and recorded; adds the login token itself |
 
-All four share the same `PinnedClient` (connects to the checked address while
+Everything that actually sends (the agent itself, the relay and the scoped
+proxy) uses the same `PinnedClient` (connects to the checked address while
 still sending the right host name and TLS name) and the same rate limiter, so
 the speed limit holds across the whole phase.
+
+### How many proxies there are
+
+Counting the helpers a tool is pointed at, there are four, and only two of
+them pass anything on:
+
+| Helper | Code | Kind | Passes traffic on? | One is started for |
+| --- | --- | --- | --- | --- |
+| **Scoped proxy** | `scoped_proxy.py` | Forward proxy for nuclei and ZAP; reverse proxy for Schemathesis | Yes, to the pinned in-scope sites of that run | Each nuclei run, the ZAP active scan, and each API's Schemathesis run and ZAP API scan |
+| **Relay** | `Relay` in `components/ai_llm.py` | Reverse proxy | Yes, to one configured LLM URL | Each LLM endpoint, separately for garak and for promptfoo |
+| **Sink** | `Sink` in `components/zap_passive.py` | Set as ZAP's upstream (forward) proxy | **No**, refuses everything | Each passive scan |
+| **Egress guard** | `EgressGuard` in `components/ai_promptfoo.py` | Set as promptfoo's `HTTP(S)_PROXY` (forward proxy) | **No**, refuses everything | Each promptfoo run, next to its relay |
+
+So the loopback relay *is* a proxy, just the other kind. The difference is
+who decides where a request goes:
+
+- With a **forward proxy** (scoped proxy for nuclei and ZAP), the tool asks
+  for a site by name in every request (`GET http://sa-cve-1.invalid/x`), and
+  the proxy checks that name against its short list. The tool can ask for any
+  site, so the proxy has to refuse the ones it does not know, and it records
+  each refusal as a sign that the tool tried to leave the engagement.
+- With a **reverse proxy** (relay, and scoped proxy for Schemathesis), the
+  tool is told that the proxy's own address is the target
+  (`http://127.0.0.1:port/relay`). The tool never names another site at all;
+  the proxy alone decides where the request goes. The relay goes further and
+  ignores the path the tool asked for: everything goes to the one configured
+  URL.
+
+None of them is shared between checks. Each is started for one run, on a
+random free port, and stopped when the run ends, so its counts belong to
+that run alone. (The relay's budget is whatever the other LLM prober left of
+the endpoint's `max_requests`.)
 
 ### No proxy: the agent does the talking
 
@@ -330,6 +365,26 @@ the real address. promptfoo only sends `{"prompt": ...}`: the relay fills in
 the endpoint's request format, headers and API key, and hands back just the
 reply text.
 
+The relay is a reverse proxy: garak's generator URL and promptfoo's target
+URL are `http://127.0.0.1:<port>/relay`, and neither tool knows a real
+endpoint exists behind it. For each request the relay:
+
+- accepts only the endpoint's configured method, GET or POST (always POST
+  for promptfoo), and answers the other one with 405 (no other method is
+  served at all);
+- refuses a body over 1 MiB (413);
+- sends to the configured URL's path whatever path the tool asked for (for a
+  GET endpoint it keeps garak's query string, which carries the prompt);
+- waits on the rate limiter, then counts the request against the endpoint's
+  `max_requests`, which garak and promptfoo share; once that is used up or
+  the time window closes it answers **418** (garak is told to skip 418;
+  promptfoo records it as an error), and the run is marked partial;
+- answers 502 when the endpoint cannot be reached and keeps up to five error
+  messages for the summary.
+
+It has no list of sites to refuse, because a tool talking to it cannot name
+one.
+
 promptfoo also likes to talk to its own servers (attack generation, grading,
 telemetry). The agent switches those features off, runs it without your API
 keys, and sets its proxy to an **egress guard** on loopback that refuses
@@ -359,27 +414,60 @@ flowchart LR
 
 - The tools never get a real address. ZAP and nuclei are given made-up names
   such as `sa-web-1.invalid` (the `.invalid` ending can never exist on the
-  internet) with the proxy as their upstream proxy. Schemathesis is given the proxy's own
-  address as the API's base URL. The proxy maps each made-up name to one
-  pinned, in-scope site, and the agent maps names in the results back to the
-  real URLs.
+  internet) with the proxy as their upstream proxy (nuclei's `-proxy`, ZAP's
+  upstream proxy setting), so here it works as a **forward proxy**.
+  Schemathesis is given the proxy's own address as the API's base URL, so for
+  it the same code works as a **reverse proxy** with one default site. The
+  proxy maps each made-up name to one pinned, in-scope site, and the agent
+  maps names in the results back to the real URLs. Redirects are not followed
+  by the proxy; a `Location` that points at a routed site is rewritten to its
+  made-up name, so a tool that follows it comes back through the proxy.
 - Only the HTTP methods allowed in the config pass (GET only unless
   `destructive_checks` is on). Paths that match `skip_url_patterns`, such as
   `/logout` or a database-reset URL, are refused, matched against the real
   URL.
 - When the request budget is used up or the time window closes, the proxy
   answers 429 and the agent stops the scan and marks it partial.
-- Requests for any other site, and tunnels (CONNECT) that would hide what is
-  sent, are refused and listed in the findings, even a tunnel to an in-scope
-  site (nuclei asks for one for its raw-request templates).
+- Requests for any other site, including a tunnel (`CONNECT`) to one, are
+  refused and listed in the findings.
+- nuclei's raw-request (`unsafe: true`) templates need a tunnel to the
+  made-up name, because they write their request bytes themselves. For
+  nuclei only, the proxy accepts such a **checked tunnel**: it reads each
+  request out of the tunnel, refuses anything it cannot frame unambiguously
+  (`Transfer-Encoding`, conflicting `Content-Length`, folded headers, a
+  `Host` naming another site), applies the same method, skip-pattern, budget
+  and rate checks, and only then writes that request's bytes to the pinned
+  address. The bytes are otherwise sent as the template wrote them, which is
+  the one thing weaker than for plain requests. ZAP and Schemathesis still
+  get every tunnel refused. Details in
+  [`CVE-SCAN.md`](CVE-SCAN.md#raw-request-templates-checked-tunnels).
 - The proxy adds the test user's login token itself, so the tools never hold a
   real credential.
+
+Every answer the proxy gives instead of forwarding, and the count it shows up
+under in the summary finding:
+
+| Answer | When | Summary count |
+| --- | --- | --- |
+| 403 | A site that is not one of this run's made-up names (a plain request or a `CONNECT`) | `refused_outside_scope` (with up to 20 `outside_examples`) |
+| 403 | A `CONNECT` tunnel to one of this run's made-up names, for ZAP or Schemathesis (nuclei gets a checked tunnel) | `refused_tunnel` (`tunnel_refusal_examples`) |
+| 400 / 403 / 411 / 413 / 431 | Inside a checked tunnel: a request the proxy cannot frame unambiguously or whose `Host` names another site; the tunnel is then closed | `refused_tunnel` (`tunnel_refusal_examples` with the reason) |
+| 405 | A method not in the run's `methods` | `refused_method` (`method_examples`) |
+| 403 | The real URL matches a `skip_url_patterns` entry | `refused_skip_pattern` (`skip_examples`) |
+| 429 | `max_requests` used up or time window closed; the agent then stops the tool | `refused_budget_or_window`, `budget_exhausted` |
+| 411 / 413 | A chunked body, or a body over 1 MiB (checked after the budget) | counted in `requests_forwarded`, although nothing is sent |
+| 502 | The target could not be reached | `upstream_errors` (`upstream_error_examples`: error type, method, URL) |
+
+Every other request is sent on and counted in `requests_forwarded`. Requests
+that went through a checked tunnel are also counted in `tunnel_requests`
+(with `tunnels_opened` and up to 20 `tunnel_examples`); a 405, 403 or 429
+inside a tunnel goes under the same counts as above.
 
 ### Where each check sits
 
 ```
 Phase 3, Known vulnerabilities
-└── nuclei CVE templates ..... proxy = scoped proxy (no tunnels)
+└── nuclei CVE templates ..... proxy = scoped proxy (checked tunnels for raw templates)
 
 Phase 4, Web app
 ├── passive crawl ............ agent sends (no proxy)
