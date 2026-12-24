@@ -11,12 +11,14 @@ import json
 import re
 import sys
 import threading
+import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
+from security_agent import cms_data
 from security_agent.approval import UNATTENDED_STEPS
 from security_agent.components import cms_check, vuln_scan
 from security_agent.components.cms_check import (
@@ -109,11 +111,28 @@ with open(opt("-o"), "w") as fh:
 
 
 class Site:
-    """A fake web site answering ``pages`` (path -> status, headers, body); 404 for the rest."""
+    """A fake web site answering ``pages`` (path -> status, headers, body); 404 for the rest.
 
-    def __init__(self, pages, catch_all=False):
+    ``get_handler(path, headers) -> (status, headers, body) | None`` can answer
+    GETs dynamically (None falls back to ``pages``). ``post_handler(path, body,
+    headers) -> (status, headers, body)`` answers POSTs (for the weak-password
+    check); without one, POSTs get 404. Both get the request headers so they
+    can read cookies.
+    """
+
+    def __init__(self, pages, catch_all=False, post_handler=None, get_handler=None):
         site = self
         self.requests: list[str] = []
+        self.posts: list[tuple[str, str]] = []
+
+        def respond(handler, status, headers, body):
+            data = body.encode()
+            handler.send_response(status)
+            for k, v in headers.items():
+                handler.send_header(k, v)
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -121,15 +140,20 @@ class Site:
 
             def do_GET(self):  # noqa: N802
                 site.requests.append(self.path)
-                status, headers, body = pages.get(self.path) or (
+                dyn = get_handler(self.path, self.headers) if get_handler else None
+                status, headers, body = dyn or pages.get(self.path) or (
                     (200, {}, pages["/"][2]) if catch_all else (404, {}, "not found"))
-                data = body.encode()
-                self.send_response(status)
-                for k, v in headers.items():
-                    self.send_header(k, v)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                respond(self, status, headers, body)
+
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length).decode()
+                site.requests.append("POST " + self.path)
+                site.posts.append((self.path, raw))
+                status, headers, body = (
+                    post_handler(self.path, raw, self.headers) if post_handler
+                    else (404, {}, "not found"))
+                respond(self, status, headers, body)
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.httpd.daemon_threads = True
@@ -256,9 +280,12 @@ def test_wordpress_site_is_checked(tmp_path, sites, templates, nuclei, cvedata):
     assert ("plugin", "elementor") not in addons
     assert "not all" in ev["note"]
 
-    outdated = by_title(findings, "1 add-on(s) seen are behind the latest release")
-    assert [a["name"] for a in outdated.evidence["outdated"]] == ["contact-form-7"]
+    outdated = by_title(findings, "WordPress plugin contact-form-7 5.8 is behind the latest release on")
+    assert outdated.evidence["addon"]["latest"] == "5.9.8"
+    assert outdated.evidence["addon"]["latest_from"] == "nuclei-templates"
     assert outdated.taxonomy == ["OWASP-A03"]
+    assert len([f for f in findings if "behind the latest release" in f.title]) == 1
+    assert site.summary is True
 
     core = by_title(findings, "WordPress 6.4.2: 1 known CVE(s) for this core version")
     assert core.evidence["cves"][0]["id"] == "CVE-2024-31210"
@@ -464,3 +491,398 @@ def test_users_with_plain_permalinks(tmp_path, sites):
     _, findings = _run(cfg)
     users = by_title(findings, "user names can be listed (/?rest_route=/wp/v2/users, /?author=N archive pages)")
     assert users.evidence["users"] == ["siteadmin", "editor-jo", "labadmin"]
+
+
+# --- Release data (cms_data) -----------------------------------------------------------------
+
+DRUPAL_TOKEN_XML = b"""<?xml version="1.0" encoding="utf-8"?>
+<project><short_name>token</short_name><supported_branches>8.x-1.</supported_branches><releases>
+<release><version>8.x-1.13</version><status>published</status>
+  <terms><term><name>Release type</name><value>Bug fixes</value></term></terms></release>
+<release><version>8.x-1.12</version><status>published</status>
+  <terms><term><name>Release type</name><value>Security update</value></term></terms></release>
+<release><version>8.x-1.11</version><status>published</status>
+  <terms><term><name>Release type</name><value>Insecure</value></term></terms></release>
+</releases></project>"""
+
+
+def _fake_fetch(calls):
+    def fetch(url):
+        calls.append(url)
+        if "query_plugins" in url:
+            page = 1 if "request%5Bpage%5D=1" in url else 2
+            return json.dumps({"plugins": [{"slug": "contact-form-7", "version": "6.2.6"}] if page == 1
+                               else []}).encode()
+        if "query_themes" in url:
+            return json.dumps({"themes": [{"slug": "twentytwentyfour", "version": "1.6"}]
+                               if "request%5Bpage%5D=1" in url else []}).encode()
+        if "plugin_information" in url:
+            return json.dumps({"slug": "my-plugin", "version": "2.0"} if "my-plugin" in url
+                              else {"error": "Plugin not found."}).encode()
+        if "release-history/token/" in url:
+            return DRUPAL_TOKEN_XML
+        if "release-history/" in url:
+            return b'<?xml version="1.0"?><error>No release history was found</error>'
+        raise AssertionError(url)
+    return fetch
+
+
+@pytest.fixture
+def release_data(tmp_path):
+    calls = []
+    folder = tmp_path / "cms-data"
+    cms_data.update(folder, names={"wordpress-plugin": {"my-plugin", "paid-plugin"},
+                                   "drupal": {"token", "custom_module"}},
+                    fetch=_fake_fetch(calls), sleep=lambda s: None, log=lambda m: None,
+                    popular_plugins=500, popular_themes=250)
+    return SimpleNamespace(folder=folder, calls=calls)
+
+
+def test_update_cms_data_sends_only_names_and_keeps_earlier_data(release_data):
+    calls = release_data.calls
+    assert all(c.startswith(("https://api.wordpress.org/", "https://updates.drupal.org/")) for c in calls)
+    assert not any("staging" in c or "127.0.0.1" in c for c in calls)
+    data = cms_data.load(release_data.folder)
+    assert data.wordpress_plugins == {"contact-form-7": "6.2.6", "my-plugin": "2.0"}
+    assert data.wordpress_themes == {"twentytwentyfour": "1.6"}
+    assert set(data.drupal) == {"token"}
+    # A second update with no names keeps what the first one stored.
+    cms_data.update(release_data.folder, fetch=_fake_fetch([]), sleep=lambda s: None, log=lambda m: None,
+                    popular_plugins=250, popular_themes=250)
+    assert "token" in cms_data.load(release_data.folder).drupal
+
+
+def test_drupal_lookup_reads_insecure_and_security_updates(release_data):
+    data = cms_data.load(release_data.folder)
+    old = data.lookup("drupal", "module", "token", "8.x-1.11")
+    assert old.insecure and old.outdated and old.security_update == "8.x-1.12" and old.latest == "8.x-1.13"
+    fixed = data.lookup("drupal", "module", "token", "8.x-1.12")
+    assert not fixed.insecure and fixed.security_update is None and fixed.outdated
+    assert data.lookup("drupal", "module", "token", "8.x-1.13").outdated is False
+    gone = data.lookup("drupal", "module", "token", "7.x-1.5")
+    assert gone.unsupported_branch
+    assert data.lookup("drupal", "module", "nothing", "1.0") is None
+
+
+def test_drupal_history_with_a_dtd_is_refused():
+    with pytest.raises(ValueError):
+        cms_data.parse_drupal_history(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><project/>')
+
+
+def test_names_from_report(tmp_path):
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"findings": {"lead": [
+        {"evidence": {"tool": "cms-check", "cms": "WordPress", "addons_seen": [
+            {"kind": "plugin", "name": "contact-form-7"}, {"kind": "theme", "name": "astra"},
+            {"kind": "plugin", "name": "../bad"}]}},
+        {"evidence": {"tool": "cms-check", "cms": "Drupal", "addons_seen": [{"kind": "module", "name": "token"}]}},
+        {"evidence": {"tool": "nuclei"}}]}}))
+    names = cms_data.names_from_report(report)
+    assert names == {"wordpress-plugin": {"contact-form-7"}, "wordpress-theme": {"astra"}, "drupal": {"token"}}
+
+
+def test_wordpress_theme_and_plugins_use_release_data(tmp_path, sites, templates, release_data):
+    wp = sites(WP_PAGES)
+    cfg = _cfg(tmp_path, [wp.base], templates=templates, cms_probe_plugins=False,
+               cms_data=str(release_data.folder))
+    _, findings = _run(cfg)
+    theme = by_title(findings, "WordPress theme twentytwentyfour 1.0 is behind the latest release")
+    assert theme.evidence["addon"]["latest"] == "1.6" and theme.evidence["addon"]["latest_from"] == "cms_data"
+    plugin = by_title(findings, "WordPress plugin contact-form-7 5.8 is behind the latest release")
+    assert plugin.evidence["addon"]["latest"] == "6.2.6"  # cms_data wins over nuclei-templates
+    site = by_title(findings, "WordPress site found")
+    assert site.evidence["cms_data"]["age_days"] is not None
+    assert "no_release_data" not in site.evidence
+
+
+def test_drupal_module_marked_insecure(tmp_path, sites, release_data):
+    pages = dict(DRUPAL_PAGES)
+    pages["/modules/contrib/token/token.info.yml"] = (200, {}, "name: Token\nversion: '8.x-1.11'\n")
+    d = sites(pages)
+    cfg = _cfg(tmp_path, [d.base], cms_data=str(release_data.folder))
+    _, findings = _run(cfg)
+    bad = by_title(findings, "Drupal module token 8.x-1.11 is marked insecure by drupal.org on")
+    assert bad.evidence["addon"]["security_update"] == "8.x-1.12" and bad.evidence["severity"] == "high"
+    site = by_title(findings, "Drupal site found")
+    assert site.evidence["no_release_data"] == ["theme gin"]
+    assert "--from-report" in site.evidence["no_release_data_note"]
+
+
+def test_joomla_says_extensions_have_no_release_data(tmp_path, sites):
+    j = sites(JOOMLA_PAGES)
+    _, findings = _run(_cfg(tmp_path, [j.base], cms_probe_plugins=False))
+    assert "no public release data" in by_title(findings, "Joomla site found").evidence["joomla_note"]
+
+
+def test_from_report_needs_update_cms_data(capsys):
+    from security_agent.agent import main
+    with pytest.raises(SystemExit):
+        main(["--from-report", "r.json"])
+    assert "--from-report needs --update-cms-data" in capsys.readouterr().err
+
+
+# --- Weak-password check (WordPress) -------------------------------------------------------
+
+
+def wp_login(valid, *, throttle_after=None):
+    """A ``post_handler`` for wp-login.php. ``valid`` maps user -> good password.
+
+    A good password gets a 302 to wp-admin with the ``wordpress_logged_in``
+    cookie, as real WordPress does; anything else gets the 200 login form. After
+    ``throttle_after`` POSTs it answers 429.
+    """
+    state = {"n": 0}
+
+    def handle(path, raw, headers):
+        if not path.endswith("wp-login.php"):
+            return 404, {}, "not found"
+        state["n"] += 1
+        if throttle_after is not None and state["n"] > throttle_after:
+            return 429, {"Retry-After": "60"}, "too many requests"
+        fields = dict(urllib.parse.parse_qsl(raw))
+        if fields.get("pwd") and valid.get(fields.get("log")) == fields.get("pwd"):
+            return (302, {"Location": "http://x/wp-admin/",
+                          "Set-Cookie": "wordpress_logged_in_abc=user%7Chash; path=/; HttpOnly"}, "")
+        return 200, {}, '<form id="loginform"><div id="login_error">incorrect password</div></form>'
+
+    return handle
+
+
+DRUPAL_LOGIN_FORM = ('<form class="user-login-form"><input id="edit-name">'
+                     '<input type="hidden" name="form_build_id" value="form-ABC123"></form>')
+
+
+def drupal_login(valid):
+    """A ``post_handler`` for Drupal /user/login. Success redirects to /user/2."""
+    def handle(path, raw, headers):
+        if not path.endswith("/user/login"):
+            return 404, {}, "not found"
+        f = dict(urllib.parse.parse_qsl(raw))
+        if f.get("pass") and valid.get(f.get("name")) == f.get("pass"):
+            return 303, {"Location": "http://x/user/2", "Set-Cookie": "SESS1234abcd=sessionvalue; path=/"}, ""
+        return 200, {}, DRUPAL_LOGIN_FORM  # re-render with a fresh form_build_id
+    return handle
+
+
+def drupal_site_pages():
+    """DRUPAL_PAGES with a /user/login form that carries a form_build_id."""
+    return dict(DRUPAL_PAGES, **{"/user/login": (200, {}, DRUPAL_LOGIN_FORM)})
+
+
+JOOMLA_TOKEN = "0" * 32
+JOOMLA_FORM = (f'<form id="form-login"><input name="username" id="mod-login-username">'
+               f'<input type="hidden" name="{JOOMLA_TOKEN}" value="1"></form>')
+JOOMLA_CPANEL = ('<div><a href="index.php?option=com_cpanel&task=logout">Log out</a>'
+                 '<h1>Control Panel</h1></div>')
+
+
+def joomla_handlers(valid, *, throttle_after=None):
+    """Stateful fake Joomla admin: GET administrator/index.php serves the login
+    form (or, with an authenticated session cookie, the control panel); POST
+    logs in and marks the session authenticated."""
+    authed: set[str] = set()
+    state = {"n": 0}
+
+    def session_of(headers):
+        m = re.search(r"joomla_sess=([^;]+)", headers.get("Cookie", "") if headers else "")
+        return m.group(1) if m else None
+
+    def get(path, headers):
+        if path.endswith("administrator/index.php"):
+            sid = session_of(headers)
+            if sid and sid in authed:
+                return 200, {}, JOOMLA_CPANEL
+            return 200, {"Set-Cookie": "joomla_sess=S1; path=/"}, JOOMLA_FORM
+        return None
+
+    def post(path, raw, headers):
+        if not path.endswith("administrator/index.php"):
+            return 404, {}, "not found"
+        state["n"] += 1
+        if throttle_after is not None and state["n"] > throttle_after:
+            return 429, {"Retry-After": "60"}, "slow down"
+        f = dict(urllib.parse.parse_qsl(raw))
+        sid = session_of(headers) or "S1"
+        if f.get(JOOMLA_TOKEN) == "1" and f.get("passwd") and valid.get(f.get("username")) == f.get("passwd"):
+            authed.add(sid)
+            return 303, {"Location": "http://x/administrator/index.php"}, ""
+        return 303, {"Location": "http://x/administrator/index.php?option=com_login"}, ""
+
+    return get, post
+
+
+def _login_cfg(tmp_path, base, **vs):
+    vs.setdefault("cms_probe_plugins", False)
+    vs.setdefault("cms_login_guessing", True)
+    vs.setdefault("cms_login_attempt_interval_seconds", 0)
+    cfg = _cfg(tmp_path, [base], **vs)
+    cfg.permissions.destructive_checks = True
+    return cfg
+
+
+def test_weak_password_check_finds_a_guessable_login(tmp_path, sites):
+    wp = sites(WP_PAGES, post_handler=wp_login({"siteadmin": "s3kr3t-pw"}))
+    cfg = _login_cfg(tmp_path, wp.base, cms_login_wordlist=["wrongpw", "s3kr3t-pw", "123456"])
+    _, findings = _run(cfg)
+
+    hit = by_title(findings, "weak-password login succeeded for user siteadmin")
+    assert hit.confidence == "confirmed" and hit.taxonomy == ["OWASP-A07"]
+    assert hit.evidence["username"] == "siteadmin" and hit.evidence["wordlist_index"] == 1
+    assert hit.evidence["attempts"] == 2
+    # The password that worked is never written into the finding.
+    assert "s3kr3t-pw" not in json.dumps(hit.evidence)
+
+    summary = by_title(findings, "weak-password login check completed")
+    assert summary.summary is True and summary.confidence == "lead"
+    assert summary.evidence["users_tried"] == 3 and summary.evidence["weak"] == 1
+    # siteadmin stopped at the 2nd try; the other two users tried all 3 passwords.
+    logins = [p for p in wp.requests if p.startswith("POST ")]
+    assert len(logins) == 2 + 3 + 3
+
+
+def test_weak_password_check_is_off_by_default(tmp_path, sites):
+    wp = sites(WP_PAGES, post_handler=wp_login({"siteadmin": "admin"}))
+    cfg = _cfg(tmp_path, [wp.base], cms_probe_plugins=False)  # cms_login_guessing defaults to False
+    _, findings = _run(cfg)
+    assert not any(p.startswith("POST ") for p in wp.requests)
+    assert not [t for t in titles(findings) if "weak-password" in t]
+
+
+def test_weak_password_check_caps_attempts_below_lockout(tmp_path, sites):
+    wp = sites(WP_PAGES, post_handler=wp_login({}))  # no password works
+    cfg = _login_cfg(tmp_path, wp.base, cms_login_lockout_threshold=3,
+                     cms_login_wordlist=["a", "b", "c", "d", "e"])
+    _, findings = _run(cfg)
+    # threshold 3 -> at most 2 attempts per user, for all 3 users.
+    logins = [p for p in wp.requests if p.startswith("POST ")]
+    assert len(logins) == 2 * 3
+    summary = by_title(findings, "weak-password login check completed")
+    assert summary.evidence["passwords_per_user"] == 2 and summary.evidence["weak"] == 0
+    assert not [t for t in titles(findings) if "succeeded" in t]
+
+
+def test_weak_password_check_stops_at_throttle(tmp_path, sites):
+    wp = sites(WP_PAGES, post_handler=wp_login({}, throttle_after=1))
+    cfg = _login_cfg(tmp_path, wp.base, cms_login_wordlist=["a", "b", "c"])
+    comp, findings = _run(cfg)
+    # siteadmin: attempt 1 ok (fail), attempt 2 -> 429. A 429 is global, so the whole site stops there.
+    logins = [p for p in wp.requests if p.startswith("POST ")]
+    assert len(logins) == 2
+    summary = by_title(findings, "weak-password login check completed")
+    assert summary.confidence == "inconclusive" and summary.evidence["weak"] == 0
+    assert summary.evidence["stopped"] == "rate limited by the site"
+    assert "(partial)" in summary.title
+    assert any("rate limited" in e["reason"] for e in comp.evidence.incomplete_checks)
+
+
+def test_weak_password_check_declined_marks_only_login_incomplete(tmp_path, sites):
+    wp = sites(WP_PAGES, post_handler=wp_login({"siteadmin": "admin"}))
+    cfg = _login_cfg(tmp_path, wp.base, require_approval=True)
+
+    def prompt(banner):
+        return "n" if "Weak-password check" in banner else "y"
+
+    comp, findings = _run(cfg, prompt=prompt)
+    assert not any(p.startswith("POST ") for p in wp.requests)
+    assert not [t for t in titles(findings) if "weak-password" in t]
+    # The rest of the CMS check still ran and is reported.
+    assert by_title(findings, "WordPress site found")
+    assert by_title(findings, "WordPress user names can be listed")
+    # Only the login titles are marked not-looked-at-again, not the CMS findings above.
+    [entry] = comp.evidence.incomplete_checks
+    assert "not approved" in entry["reason"]
+    assert re.match(entry["titles"], f"WordPress weak-password login succeeded for user x on {wp.base}")
+    assert not re.match(entry["titles"], f"WordPress site found: WordPress 6.4.2 on {wp.base}")
+
+
+def test_weak_password_check_drupal(tmp_path, sites):
+    d = sites(drupal_site_pages(), post_handler=drupal_login({"drupaladmin": "letmein-7"}))
+    cfg = _login_cfg(tmp_path, d.base, cms_login_wordlist=["nope", "letmein-7"])
+    _, findings = _run(cfg)
+    hit = by_title(findings, "Drupal weak-password login succeeded for user drupaladmin")
+    assert hit.confidence == "confirmed" and hit.evidence["cms"] == "Drupal"
+    assert hit.evidence["wordlist_index"] == 1
+    assert "letmein-7" not in json.dumps(hit.evidence)
+    # GET of /user/login (prep) then two POSTs.
+    assert "/user/login" in d.requests
+    assert len([p for p in d.requests if p.startswith("POST ")]) == 2
+    summary = by_title(findings, "weak-password login check completed")
+    assert summary.evidence["cms"] == "Drupal" and summary.evidence["weak"] == 1
+
+
+def test_weak_password_check_joomla_with_default_admin(tmp_path, sites):
+    get, post = joomla_handlers({"admin": "joomla-pw"})
+    j = sites(JOOMLA_PAGES, post_handler=post, get_handler=get)
+    # Joomla can't be enumerated, so no users are listed; the check falls back to "admin".
+    cfg = _login_cfg(tmp_path, j.base, cms_login_wordlist=["x", "joomla-pw"])
+    _, findings = _run(cfg)
+    hit = by_title(findings, "Joomla weak-password login succeeded for user admin")
+    assert hit.confidence == "confirmed" and hit.evidence["username"] == "admin"
+    assert "joomla-pw" not in json.dumps(hit.evidence)
+    summary = by_title(findings, "weak-password login check completed")
+    assert summary.evidence["cms"] == "Joomla" and summary.evidence["weak"] == 1
+
+
+def test_weak_password_check_joomla_configured_usernames(tmp_path, sites):
+    get, post = joomla_handlers({"webmaster": "joomla-pw"})
+    j = sites(JOOMLA_PAGES, post_handler=post, get_handler=get)
+    cfg = _login_cfg(tmp_path, j.base, cms_login_wordlist=["x", "joomla-pw"],
+                     cms_login_usernames=["webmaster"])
+    _, findings = _run(cfg)
+    hit = by_title(findings, "Joomla weak-password login succeeded for user webmaster")
+    assert hit.confidence == "confirmed"
+
+
+def test_weak_password_check_joomla_wrong_password_not_reported(tmp_path, sites):
+    get, post = joomla_handlers({"admin": "the-real-one"})
+    j = sites(JOOMLA_PAGES, post_handler=post, get_handler=get)
+    cfg = _login_cfg(tmp_path, j.base, cms_login_wordlist=["x", "y"])
+    _, findings = _run(cfg)
+    assert not [t for t in titles(findings) if "succeeded" in t]
+    assert by_title(findings, "weak-password login check completed").evidence["weak"] == 0
+
+
+def test_weak_password_check_unreadable_login_form_is_inconclusive(tmp_path, sites):
+    # DRUPAL_PAGES' /user/login has no form_build_id, so the form can't be prepared.
+    d = sites(DRUPAL_PAGES, post_handler=drupal_login({"drupaladmin": "letmein-7"}))
+    cfg = _login_cfg(tmp_path, d.base)
+    comp, findings = _run(cfg)
+    note = by_title(findings, "weak-password login check not run: the login form could not be read")
+    assert note.confidence == "inconclusive"
+    assert not any(p.startswith("POST ") for p in d.requests)
+    assert any("login form could not be read" in e["reason"] for e in comp.evidence.incomplete_checks)
+
+
+# --- Weak-password check: config validation ------------------------------------------------
+
+
+def _vs_login_problems(permissions=None, **vs):
+    vs.setdefault("enabled", True)
+    vs.setdefault("cms_check", True)
+    vs.setdefault("nuclei", False)
+    vs.setdefault("cms_nuclei", False)
+    vs.setdefault("cms_probe_plugins", False)
+    vs.setdefault("cms_login_guessing", True)
+    vs.setdefault("urls", ["https://staging.example.com/"])
+    perms = permissions or Permissions(active_scanning=True, destructive_checks=True)
+    return vuln_scan_problems(VulnScan(**vs), perms)
+
+
+def test_login_guessing_needs_destructive_checks():
+    problems = _vs_login_problems(permissions=Permissions(active_scanning=True))
+    assert any("destructive_checks" in p for p in problems)
+    assert not _vs_login_problems()  # active_scanning + destructive_checks is enough
+
+
+def test_login_guessing_needs_cms_check():
+    problems = _vs_login_problems(cms_check=False)
+    assert any("needs cms_check" in p for p in problems)
+
+
+def test_login_guessing_rejects_bad_settings():
+    assert any("lockout_threshold must be at least 2" in p
+               for p in _vs_login_problems(cms_login_lockout_threshold=1))
+    assert any("cms_login_wordlist must have 1 to" in p
+               for p in _vs_login_problems(cms_login_wordlist=[]))
+    assert any("attempt_interval_seconds must be between" in p
+               for p in _vs_login_problems(cms_login_attempt_interval_seconds=-1))

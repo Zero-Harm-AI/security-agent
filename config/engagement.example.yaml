@@ -42,6 +42,9 @@ required_tools: []           # e.g. ["nmap"]
 # traffic offline. Each host must be in scope. See docs/WEBAPP-PASSIVE-SCAN.md.
 webapp:
   start_urls: []             # e.g. ["https://staging.example.com/"]
+  # Also crawl (passive only) every in-scope http/https service the port scan
+  # found. Active scan, API and AI checks still use only what this file lists.
+  include_discovered_services: false
   max_requests: 300
   max_depth: 5
   zap_command: "zap.sh"      # macOS: /Applications/ZAP.app/Contents/Java/zap.sh
@@ -111,6 +114,18 @@ vuln_scan:
   cms_probe_plugins: true    # WordPress: readme.txt of the popular plugins (needs templates)
   cms_nuclei: true           # nuclei templates for the add-ons found (high impact: nuclei_cms_scan)
   cms_max_requests: 400      # the CMS check's own requests per site
+  cms_data: ""               # latest releases of themes and Drupal modules: security-agent --update-cms-data DIR
+  # Weak-password check (WordPress, Drupal, Joomla logins): try a short list of
+  # common passwords for the user names the CMS check listed, and report any
+  # that work. Off by default. Sends real login POSTs that could lock an
+  # account (high impact, step cms_login_guessing); needs active_scanning AND
+  # destructive_checks. It never sends more than cms_login_lockout_threshold-1
+  # passwords per user, and stops at the first that works and at any 429.
+  cms_login_guessing: false
+  # cms_login_wordlist: ["password", "123456", "admin", "Password1", "changeme"]
+  cms_login_lockout_threshold: 5         # at most threshold-1 passwords per user
+  cms_login_attempt_interval_seconds: 2  # extra delay between attempts
+  # cms_login_usernames: ["admin"]       # extra login names; Joomla has no enumeration
 
 # Actions the permissions above do not allow always need human approval.
 # Setting this to true also asks before actions they do allow.
@@ -123,7 +138,8 @@ require_human_approval: true
 # Needs require_human_approval: false. Unknown IDs are refused. IDs:
 #   zap_active_scan, zap_api_scan, schemathesis_writes,
 #   api_function_level_writes, api_mass_assignment,
-#   api_password_guessing, api_lockout_probe, nuclei_cve_scan, nuclei_cms_scan
+#   api_password_guessing, api_lockout_probe, nuclei_cve_scan, nuclei_cms_scan,
+#   cms_login_guessing
 # garak/promptfoo against can_take_actions endpoints can never be listed.
 # See docs/UNATTENDED-RUNS.md.
 unattended_approvals: []

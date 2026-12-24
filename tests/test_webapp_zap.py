@@ -21,11 +21,14 @@ import pytest
 
 from security_agent.agent import Agent
 from security_agent.components import WebAppComponent, web_crawl, zap_passive
+from security_agent.components import webapp as webapp_module
+from security_agent.components.base import Finding
 from security_agent.config import (
     DEFAULT_SKIP_URL_PATTERNS,
     ConfigError,
     EngagementConfig,
     WebAppScan,
+    ZapActiveScan,
     webapp_problems,
 )
 from security_agent.pinned_http import RateLimiter
@@ -558,3 +561,100 @@ def test_preflight_blocks_out_of_scope_start_url(tmp_path):
     problems, _ = Agent(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]})).preflight()
     assert any(OUTSIDE in p and "not in the authorized scope" in p for p in problems)
     assert not any("staging.example.com'" in p for p in problems)
+
+
+# --- Discovered web services (webapp.include_discovered_services) --------------------
+
+
+def _service(target, port, *, host=None, service="http"):
+    """An infrastructure finding for one identified service, as nmap -sV reports it."""
+    ev = {"host": host or target, "port": port, "protocol": "tcp", "service": service}
+    return Finding(phase="infrastructure", target=target, title=f"Service {host or target}:{port}/tcp",
+                   evidence=ev)
+
+
+def _discovered_run(tmp_path, site, services, **scan):
+    scan.setdefault("start_urls", [])
+    cfg = _cfg(tmp_path, site, active_scanning=True, require_approval=False, **scan)
+    comp = _component(cfg)
+    for finding in services:
+        comp.evidence.record(finding)
+    return comp, comp.run([DOMAIN])
+
+
+def test_discovered_services_are_not_crawled_by_default(tmp_path, site, zap):
+    with pytest.raises(NotImplementedError, match="nothing configured"):
+        _discovered_run(tmp_path / "a", site, [_service(DOMAIN, site.port)])
+    assert site.requests == []
+    comp, findings = _discovered_run(tmp_path / "b", site, [_service("127.0.0.1", site.port)],
+                                     start_urls=[site.base + "/about"], max_depth=0, fetch_robots=False)
+    assert site.paths == ["/about"]
+    assert "discovered_start_urls" not in _summary(findings).evidence
+
+
+def test_discovered_services_are_crawled_when_turned_on(tmp_path, site, zap):
+    services = [
+        _service(DOMAIN, site.port),                                   # domain target: crawled by name
+        _service("10.0.5.0/24", 9, host="10.0.5.99", service="ssh"),   # not a web service
+        _service("10.0.5.0/24", 80, host="192.168.7.7"),               # not in scope: never requested
+    ]
+    comp, findings = _discovered_run(tmp_path, site, services, include_discovered_services=True,
+                                     max_depth=0, fetch_robots=False)
+    assert site.paths == ["/"]
+    assert {r["host"] for r in site.requests} == {f"{DOMAIN}:{site.port}"}
+    ev = _summary(findings).evidence
+    assert ev["start_urls"] == [site.base + "/"]
+    assert ev["discovered_start_urls"] == [site.base + "/"]
+    assert ev["discovered_out_of_scope"] == ["http://192.168.7.7/"]
+    audit = (Path(comp.config.reporting["evidence_dir"]) / "audit.log").read_text()
+    assert "crawl 1 start URL(s) (1 of them web services found by the port scan)" in audit
+
+
+def test_configured_start_url_wins_over_a_discovered_one(tmp_path, site, zap):
+    _, findings = _discovered_run(tmp_path, site, [_service(DOMAIN, site.port)],
+                                  start_urls=[site.base + "/about"], include_discovered_services=True,
+                                  max_depth=0, fetch_robots=False)
+    assert site.paths == ["/about"]  # the origin's root is not added next to the listed URL
+    ev = _summary(findings).evidence
+    assert ev["start_urls"] == [site.base + "/about"]
+    assert "discovered_start_urls" not in ev
+
+
+def test_only_out_of_scope_discoveries_skip_the_phase(tmp_path, site, zap):
+    with pytest.raises(NotImplementedError, match="found no in-scope web services"):
+        _discovered_run(tmp_path, site, [_service("10.0.5.0/24", 80, host="192.168.7.7")],
+                        include_discovered_services=True)
+    assert site.requests == []
+
+
+def test_active_scan_keeps_to_the_listed_start_urls(tmp_path, site, zap, monkeypatch):
+    seen = {}
+
+    def fake_active(self, scan):
+        seen["start_urls"] = list(scan.start_urls)
+        seen["crawled"] = sorted({e["request"]["url"] for e in self.crawl.har_entries})
+        return []
+
+    monkeypatch.setattr(webapp_module.ZapActiveCheck, "run", fake_active)
+    listed = f"http://127.0.0.1:{site.port}/about"
+    _discovered_run(tmp_path, site, [_service(DOMAIN, site.port)], start_urls=[listed],
+                    include_discovered_services=True, max_depth=0, fetch_robots=False,
+                    active_scan=ZapActiveScan(enabled=True))
+    assert seen["start_urls"] == [listed]              # the discovered site is not attacked
+    assert seen["crawled"] == [listed, site.base + "/"]  # but its traffic was passively scanned
+
+
+def test_discovered_services_config(tmp_path):
+    path = tmp_path / "e.yaml"
+    path.write_text("engagement: {name: t, authorized_by: o, authorization_ref: r}\n"
+                    "scope: {domains: [staging.example.com]}\n"
+                    "webapp: {include_discovered_services: true}\n")
+    cfg = EngagementConfig.load(path)
+    assert cfg.webapp.include_discovered_services is True
+    assert not cfg.webapp  # no listed start URLs
+    assert WebAppComponent.tools_for(cfg) == ("zap.sh",)  # preflight still checks for ZAP
+    assert cfg.validate() == []
+    assert WebAppScan().include_discovered_services is False
+    path.write_text("webapp: {include_discovered_services: 'yes'}\n")
+    with pytest.raises(ConfigError, match="include_discovered_services"):
+        EngagementConfig.load(path)

@@ -103,7 +103,8 @@ Linux. You do **not** need a Linux machine.
   - **OWASP ZAP** 2.12+ (webapp phase, passive web scan) needs Java 17+. On
     macOS, `brew install --cask zap` and set `webapp.zap_command` to
     `/Applications/ZAP.app/Contents/Java/zap.sh`. It is only checked for when
-    the engagement lists `webapp.start_urls` or an API with `zap_api_scan`; see
+    the engagement lists `webapp.start_urls`, turns on
+    `webapp.include_discovered_services`, or lists an API with `zap_api_scan`; see
     [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md) and
     [`docs/WEBAPP-ACTIVE-SCAN.md`](docs/WEBAPP-ACTIVE-SCAN.md).
   - **Schemathesis** (webapp phase, API fuzzing) is a Python CLI:
@@ -268,11 +269,19 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   WordPress, Drupal and Joomla and, on those sites only, reads the core
   version, the plugins and themes seen, exposed pages and listable user
   names, then runs nuclei's templates for the plugins found (step
-  `nuclei_cms_scan`). See [`docs/CMS-CHECKS.md`](docs/CMS-CHECKS.md).
+  `nuclei_cms_scan`). Outdated themes and Drupal modules (with drupal.org's
+  Insecure marks) need local release data (`security-agent --update-cms-data
+  DIR`). Optionally (`cms_login_guessing`, off by default) it tries a short
+  list of common passwords against the CMS login (WordPress, Drupal, Joomla)
+  for those user names and reports any that work (step `cms_login_guessing`;
+  needs `active_scanning` and `destructive_checks`). See
+  [`docs/CMS-CHECKS.md`](docs/CMS-CHECKS.md).
 - **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
   request budget) and OWASP ZAP runs its passive rules over the recorded
-  traffic without sending anything (see
+  traffic without sending anything. With
+  `webapp.include_discovered_services: true` (off by default) the crawl also
+  starts at every in-scope website the port scan found (see
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md)). Then the AI
   surface checks listed under `ai_surfaces` (garak and promptfoo against LLM
   endpoints, mcp-scanner against MCP servers; see

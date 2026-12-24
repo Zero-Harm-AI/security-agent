@@ -31,7 +31,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import cve_data
+from . import cms_data, cve_data
 from .approval import ApprovalGate
 from .audit import RedactingFilter, build_logger
 from .components import (
@@ -293,10 +293,30 @@ def main(argv: list[str] | None = None) -> int:
              "product names, nothing about any target. Set NVD_API_KEY to go faster. "
              "Point vuln_scan.cve_data at DIR.",
     )
+    parser.add_argument(
+        "--update-cms-data",
+        metavar="DIR",
+        help="Download the latest releases of the popular WordPress plugins and themes "
+             "(wordpress.org) into DIR, plus the WordPress add-ons and Drupal modules and themes "
+             "seen in --from-report (drupal.org release history, with Insecure marks), then exit. "
+             "Sends only add-on names, nothing about any target. Point vuln_scan.cms_data at DIR.",
+    )
+    parser.add_argument(
+        "--from-report",
+        metavar="REPORT",
+        action="append",
+        default=[],
+        help="With --update-cms-data: also fetch the add-ons the CMS check saw in this report "
+             "(repeatable).",
+    )
     args = parser.parse_args(argv)
 
     if args.update_cve_data:
         return _update_cve_data(args.update_cve_data)
+    if args.update_cms_data:
+        return _update_cms_data(args.update_cms_data, args.from_report)
+    if args.from_report:
+        parser.error("--from-report needs --update-cms-data")
 
     if args.check:
         return _check_only(args.config, strict=args.strict)
@@ -419,6 +439,29 @@ def _serve_until_interrupt(server: StatusServer) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _update_cms_data(directory: str, reports: list[str]) -> int:
+    """``--update-cms-data DIR [--from-report R]``: fetch CMS add-on release data."""
+    names: dict[str, set[str]] = {}
+    for report in reports:
+        try:
+            for key, found in cms_data.names_from_report(report).items():
+                names.setdefault(key, set()).update(found)
+        except (OSError, ValueError) as exc:
+            print(f"Could not read {report}: {exc}", file=sys.stderr)
+            return 1
+    print(f"Downloading CMS release data into {directory} (wordpress.org, drupal.org).")
+    try:
+        manifest = cms_data.update(directory, names=names)
+    except (OSError, ValueError) as exc:
+        print(f"CMS data update failed: {exc}", file=sys.stderr)
+        print("Files already in the folder were kept.", file=sys.stderr)
+        return 1
+    counts = manifest["counts"]
+    print(f"Done: {counts['wordpress-plugin']} WordPress plugin(s), {counts['wordpress-theme']} theme(s), "
+          f"{counts['drupal']} Drupal project(s), fetched {manifest['fetched_at']}.")
+    return 0
 
 
 def _update_cve_data(directory: str) -> int:

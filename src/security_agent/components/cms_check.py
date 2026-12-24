@@ -37,6 +37,19 @@ found:
    the same scoped proxy as the CVE scan (high impact, step
    ``nuclei_cms_scan``).
 
+   Last, when it is turned on (``cms_login_guessing``, off by default), a
+   weak-password check: against the CMS login (WordPress ``wp-login.php``,
+   Drupal ``/user/login``, Joomla ``administrator/``), for the user names
+   listed above plus any in ``cms_login_usernames`` (falling back to a default
+   admin name when none are known, as on Joomla, which cannot be enumerated),
+   it tries a short list of common passwords and reports any that work. The
+   Drupal and Joomla forms are fetched first for the CSRF token and session
+   cookie they need. It sends real login POSTs that could lock an account, so
+   it needs both ``active_scanning`` and ``destructive_checks``, is high impact
+   (step ``cms_login_guessing``), stays below the configured lockout threshold,
+   and stops at the first password that works for a user and at any sign of
+   rate limiting.
+
 The pages are target content. They decide only which name goes into a fixed
 path pattern (``/wp-content/plugins/<name>/readme.txt``); names must match a
 strict pattern, requests stay on the pinned origin, and the number of names
@@ -49,13 +62,15 @@ import json
 import re
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
-from .. import cve_data
+from .. import cms_data, cve_data
 from ..approval import ActionRequest
+from ..config import MAX_ATTEMPTS_PER_ACCOUNT
 from ..pinned_http import Endpoint, PinnedClient, Response
 from .base import Finding
 
@@ -72,6 +87,33 @@ MAX_TEMPLATES = 300
 _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"
 _NAME_RE = re.compile(rf"^{_NAME}$")
 _VERSION_RE = re.compile(r"^\d[\w.+-]{0,30}$")
+
+# --- Weak-password check (WordPress, Drupal, Joomla) ---------------------------------------
+#: Login responses that mean the site is rate-limiting; the check stops there.
+_LOGIN_THROTTLE_STATUSES = (429, 503)
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+#: WordPress sets a ``wordpress_logged_in_<hash>`` cookie only on a real login.
+_WP_LOGGED_IN_COOKIE = re.compile(r"^\s*wordpress_logged_in[_a-z0-9]*=", re.I)
+#: Drupal's login form carries a ``form_build_id`` the POST must echo.
+_DRUPAL_FORM_BUILD_ID = re.compile(r"""name=["']form_build_id["'][^>]*value=["']([^"']+)["']""", re.I)
+#: Joomla's admin login form carries a 32-hex CSRF token field with value "1".
+_JOOMLA_TOKEN = re.compile(r"""name=["']([0-9a-f]{32})["'][^>]*value=["']1["']""", re.I)
+#: Fallback login name when none are known (Joomla cannot be enumerated).
+DEFAULT_CMS_ADMIN_USERS = ("admin",)
+
+
+def _merge_cookies(jar: dict[str, str], set_cookie_headers: list[str]) -> None:
+    """Fold ``Set-Cookie`` values into ``jar`` (name -> value, attributes dropped)."""
+    for header in set_cookie_headers:
+        pair = header.split(";", 1)[0].strip()
+        if "=" in pair:
+            name, value = pair.split("=", 1)
+            if name.strip():
+                jar[name.strip()] = value.strip()
+
+
+def _cookie_header(jar: dict[str, str]) -> str:
+    return "; ".join(f"{k}={v}" for k, v in jar.items())
 
 # --- Detection signals ----------------------------------------------------------------------
 
@@ -166,9 +208,19 @@ class Addon:
     latest: str | None = None
     seen_in: list[str] = field(default_factory=list)
     path: str = ""
+    #: Where ``latest`` came from: "nuclei-templates" or "cms_data".
+    latest_from: str = ""
+    #: From the CMS release data (Drupal only for now).
+    insecure: bool = False
+    security_update: str | None = None
+    unsupported_branch: bool = False
+    #: Set when the release data decided it (Drupal versions do not compare as plain numbers).
+    outdated_known: bool | None = None
 
     @property
     def outdated(self) -> bool | None:
+        if self.outdated_known is not None:
+            return self.outdated_known
         if not (self.version and self.latest):
             return None
         return cve_data.compare_versions(self.version, self.latest) < 0
@@ -178,7 +230,14 @@ class Addon:
                                "seen_in": self.seen_in[:3]}
         if self.latest:
             out["latest"] = self.latest
+            out["latest_from"] = self.latest_from or None
             out["outdated"] = self.outdated
+        if self.insecure:
+            out["insecure"] = True
+        if self.security_update:
+            out["security_update"] = self.security_update
+        if self.unsupported_branch:
+            out["unsupported_branch"] = True
         return out
 
 
@@ -405,6 +464,18 @@ class Site:
     version: str | None = None
     version_from: str = ""
     addons: list[Addon] = field(default_factory=list)
+    no_release_data: list[str] = field(default_factory=list)
+    #: User names the check enumerated, for the weak-password check to reuse.
+    users: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _LoginResult:
+    """One login attempt's outcome."""
+
+    success: bool
+    throttled: bool
+    status: int
 
 
 class CmsCheck:
@@ -538,6 +609,8 @@ class CmsCheck:
             findings += self._check_site(site)
         if self.vs.cms_nuclei:
             findings += self._nuclei(sites)
+        if self.vs.cms_login_guessing:
+            findings += self._guess_logins(sites)
         return findings
 
     def _popular(self) -> dict[str, str]:
@@ -555,6 +628,7 @@ class CmsCheck:
             self._addon_versions(site)
             if site.cms == "wordpress" and self.vs.cms_probe_plugins:
                 self._probe_popular(site)
+            self._release_data(site)
             out += self._pages(site)
             out += self._users(site)
         except _Budget:
@@ -601,11 +675,9 @@ class CmsCheck:
                         return
 
     def _addon_versions(self, site: Site) -> None:
-        popular = self._popular()
         for a in site.addons:
             if site.cms == "wordpress":
                 if a.kind == "plugin":
-                    a.latest = popular.get(a.name) or None
                     resp = self._get(site, f"wp-content/plugins/{a.name}/readme.txt")
                     m = _STABLE_TAG.search(resp.body[:65536].decode("utf-8", "replace")) \
                         if resp and resp.status == 200 else None
@@ -626,6 +698,37 @@ class CmsCheck:
                 if m:
                     a.version = _version(m.group(1))
                     a.seen_in.append(f"{a.name}.info.yml")
+
+    def _data(self) -> cms_data.CmsData | None:
+        if not hasattr(self, "_data_cache"):
+            self._data_cache: cms_data.CmsData | None = None
+            self._data_error = ""
+            if self.vs.cms_data.strip():
+                try:
+                    self._data_cache = cms_data.load(self.vs.cms_data)
+                except (OSError, ValueError) as exc:
+                    self._data_error = str(exc)[:300]
+                    self.c.logger.warning("vulnscan: CMS data in %s could not be read: %s",
+                                          self.vs.cms_data, exc)
+        return self._data_cache
+
+    def _release_data(self, site: Site) -> None:
+        """Latest releases (and Drupal's insecure marks) from ``vuln_scan.cms_data``."""
+        popular = self._popular()
+        data = self._data()
+        for a in site.addons:
+            if site.cms == "wordpress" and a.kind == "plugin" and popular.get(a.name):
+                a.latest, a.latest_from = popular[a.name], "nuclei-templates"
+            found = data.lookup(site.cms, a.kind, a.name, a.version) if data else None
+            if found is None:
+                if data is not None and site.cms in ("wordpress", "drupal") and not a.latest:
+                    site.no_release_data.append(f"{a.kind} {a.name}")
+                continue
+            a.latest, a.latest_from = found.latest, "cms_data"
+            if site.cms == "drupal":
+                a.outdated_known = found.outdated
+            a.insecure, a.security_update = found.insecure, found.security_update
+            a.unsupported_branch = found.unsupported_branch
 
     def _probe_popular(self, site: Site) -> None:
         seen = {a.name for a in site.addons if a.kind == "plugin"}
@@ -712,6 +815,7 @@ class CmsCheck:
                     if m.group(1) not in names:
                         names.append(m.group(1))
                     sources.append("/user/1 profile page")
+        site.users = names[:MAX_USERS]
         if not names:
             return []
         self.c.logger.info("vulnscan: %s on %s lists %d user name(s)", CMS_LABELS[site.cms], site.target.url,
@@ -728,31 +832,64 @@ class CmsCheck:
     def _site_findings(self, site: Site) -> list[Finding]:
         label = CMS_LABELS[site.cms]
         kinds = sorted({a.kind for a in site.addons})
+        what = " and ".join(k + "s" for k in kinds) or "add-ons"
+        note = (f"Lists the {what} seen from outside, not all that are installed: add-ons that leave no "
+                "trace in public pages stay hidden. A full list needs the site owner.")
         evidence: dict[str, Any] = {
             "tool": "cms-check", "cms": label, "url": site.target.url, "detected_by": site.signals[:5],
             "core_version": site.version, "core_version_from": site.version_from or None,
             "addons_seen": [a.as_dict() for a in site.addons], "requests": site.requests,
-            "note": (f"Lists the {' and '.join(k + 's' for k in kinds) or 'add-ons'} seen from outside, "
-                     "not all "
-                     "that are installed: add-ons that leave no trace in public pages stay hidden. A full "
-                     "list needs an admin login or the site owner."),
+            "note": note,
         }
+        data = self._data()
+        if self.vs.cms_data.strip():
+            age = data.age_days() if data else None
+            evidence["cms_data"] = {"folder": self.vs.cms_data,
+                                    "age_days": round(age, 1) if age is not None else None,
+                                    "error": getattr(self, "_data_error", "") or None}
+            if data is None or age is None or age > cms_data.STALE_DAYS:
+                evidence["cms_data_note"] = ("Release data is missing, undated or older than "
+                                             f"{cms_data.STALE_DAYS} days; run --update-cms-data.")
+        if site.no_release_data:
+            evidence["no_release_data"] = site.no_release_data[:MAX_COMPONENTS]
+            evidence["no_release_data_note"] = (
+                "No latest-release data for these, so they cannot be marked outdated. Run "
+                f"security-agent --update-cms-data {self.vs.cms_data or 'DIR'} --from-report <this report>. "
+                "Paid and custom add-ons are not on wordpress.org or drupal.org.")
+        if site.cms == "joomla":
+            evidence["joomla_note"] = ("Joomla extensions are listed without versions or outdated checks: "
+                                       "there is no public release data for them.")
         if site.partial:
             evidence["stopped"] = site.partial
         version = f" {site.version}" if site.version else " (version not visible)"
         out = [self._finding(
             site, f"site found: {label}{version}, {len(site.addons)} add-on(s) seen"
                   + (" (partial)" if site.partial else ""),
-            confidence="inconclusive" if site.partial else "lead", evidence=evidence)]
-        outdated = [a for a in site.addons if a.outdated]
-        if outdated:
-            out.append(self._finding(
-                site, f"{len(outdated)} add-on(s) seen are behind the latest release", confidence="lead",
-                taxonomy=["OWASP-A03"],
-                evidence={"tool": "cms-check", "cms": label, "outdated": [a.as_dict() for a in outdated],
-                          "note": "Latest releases are as recorded by the local nuclei-templates folder; "
-                                  "update that folder for current data. The readme's Stable tag can differ "
-                                  "from the installed version."}))
+            confidence="inconclusive" if site.partial else "lead", evidence=evidence, summary=True)]
+        for a in site.addons:
+            ident = f"{a.kind} {a.name} {a.version or '(version unknown)'}"
+            base_ev = {"tool": "cms-check", "cms": label, "addon": a.as_dict()}
+            if a.insecure or a.unsupported_branch or a.security_update:
+                if a.insecure:
+                    why = "is marked insecure by drupal.org"
+                elif a.unsupported_branch:
+                    why = "is in a branch drupal.org no longer supports"
+                else:
+                    why = f"has a security update ({a.security_update})"
+                out.append(self._finding(
+                    site, f"{ident} {why}", confidence="lead", taxonomy=["OWASP-A03"],
+                    evidence={**base_ev, "severity": "high",
+                              "note": "From drupal.org's release history (Insecure and Security update "
+                                      "release types, supported branches). Update to "
+                                      f"{a.security_update or a.latest or 'a supported release'}."}))
+            elif a.outdated:
+                out.append(self._finding(
+                    site, f"{ident} is behind the latest release", confidence="lead", taxonomy=["OWASP-A03"],
+                    evidence={**base_ev, "severity": "low",
+                              "note": f"Latest release {a.latest} as recorded in "
+                                      f"{a.latest_from or 'local data'}; old releases often have published "
+                                      "flaws. The readme's Stable tag "
+                                      "can differ from the installed version."}))
         out += self._core_cves(site)
         return out
 
@@ -784,6 +921,230 @@ class CmsCheck:
                               "CMS's security advisories."})]
 
     # --- nuclei on the add-ons found -------------------------------------------------
+
+    # --- Weak-password check ----------------------------------------------------------
+
+    def _login_cap(self) -> int:
+        """Passwords tried per user: below the lockout threshold and a hard cap."""
+        vs = self.vs
+        return max(0, min(len(vs.cms_login_wordlist), vs.cms_login_lockout_threshold - 1,
+                          MAX_ATTEMPTS_PER_ACCOUNT))
+
+    def _login_users(self, site: Site) -> list[str]:
+        """Candidate user names: the ones enumerated, plus any configured. When
+        none are known (typically Joomla, which cannot be enumerated), fall back
+        to a default admin name so the login can still be probed."""
+        users = list(site.users)
+        for u in self.vs.cms_login_usernames:
+            if u and u not in users:
+                users.append(u)
+        if not users:
+            users = list(DEFAULT_CMS_ADMIN_USERS)
+        return users[:MAX_USERS]
+
+    def _login_incomplete(self, site: Site, reason: str) -> None:
+        """Earlier weak-password findings of this site were not looked for again."""
+        label = re.escape(CMS_LABELS[site.cms])
+        titles = f"{label} weak-password .*" + re.escape(f" on {site.target.url}") + "$"
+        self.c.mark_incomplete(titles, f"weak-password check of {site.target.url}: {reason}",
+                               target=site.target.host)
+
+    def _guess_logins(self, sites: list[Site]) -> list[Finding]:
+        c, vs = self.c, self.vs
+        cap = self._login_cap()
+        hosts = list(dict.fromkeys(s.target.host for s in sites))
+        total_users = sum(len(self._login_users(s)) for s in sites)
+        request = ActionRequest(
+            phase=c.phase, target=", ".join(hosts),
+            description=(
+                f"Weak-password check: try at most {cap} common password(s) for each of the "
+                f"{total_users} login name(s) on {len(sites)} CMS site(s) ("
+                + ", ".join(f"{s.target.url} ({CMS_LABELS[s.cms]}): {', '.join(self._login_users(s))}"
+                            for s in sites)
+                + f"). POST to the CMS login form, at least {vs.cms_login_attempt_interval_seconds}s apart, "
+                "stopping at the first password that works for a user and at any sign of rate limiting. "
+                "Only these login names are tried. A real login attempt could lock an account."),
+            high_impact=True, step="cms_login_guessing",
+            permitted=c.config.permissions.active_scanning and c.config.permissions.destructive_checks,
+            targets=tuple(hosts),
+        )
+        if not c.approval.request(request):
+            c.logger.info("vulnscan: skipped the weak-password check of %s (not approved)", ", ".join(hosts))
+            for site in sites:
+                self._login_incomplete(site, "not approved")
+            return []
+        out: list[Finding] = []
+        for site in sites:
+            out += self._guess_site(site, cap)
+        return out
+
+    def _guess_site(self, site: Site, cap: int) -> list[Finding]:
+        vs = self.vs
+        label = CMS_LABELS[site.cms]
+        users = self._login_users(site)
+        out: list[Finding] = []
+        tried_users = 0
+        weak = 0
+        stopped: str | None = None
+        prep = self._login_prep(site)
+        if prep is None:
+            self.c.logger.info("vulnscan: %s %s: login form could not be read; weak-password check skipped",
+                               label, site.target.url)
+            self._login_incomplete(site, "the login form could not be read")
+            return [self._finding(
+                site, "weak-password login check not run: the login form could not be read",
+                confidence="inconclusive", summary=True,
+                evidence={"tool": "cms-check", "cms": label, "login_candidates": len(users)})]
+        try:
+            for user in users:
+                tried_users += 1
+                attempts = 0
+                throttled = False
+                for i, password in enumerate(vs.cms_login_wordlist[:cap]):
+                    if i and vs.cms_login_attempt_interval_seconds:
+                        time.sleep(vs.cms_login_attempt_interval_seconds)
+                    result = self._login_attempt(site, user, password, prep)
+                    if result is None:
+                        continue
+                    attempts += 1
+                    if result.success:
+                        weak += 1
+                        self.c.logger.warning("vulnscan: %s %s: user %s accepts a weak password (attempt %d)",
+                                              label, site.target.url, user, attempts)
+                        out.append(self._finding(
+                            site, f"weak-password login succeeded for user {user}", confidence="confirmed",
+                            taxonomy=["OWASP-A07"],
+                            evidence={"tool": "cms-check", "cms": label, "username": user,
+                                      "wordlist_index": i, "attempts": attempts,
+                                      "note": "A common password from cms_login_wordlist (the entry at "
+                                              "wordlist_index) logged this user in. Reset it, and rate-limit "
+                                              "or lock out repeated failed logins."}))
+                        break
+                    if result.throttled:
+                        throttled = True
+                        break
+                self.c.logger.info("vulnscan: %s %s: weak-password check on %s: %d attempt(s)%s",
+                                   label, site.target.url, user, attempts, ", throttled" if throttled else "")
+                if throttled:
+                    # A 429 is usually a global (per-IP) limit: stop the whole site.
+                    stopped = "rate limited by the site"
+                    break
+        except _Budget:
+            stopped = site.partial
+        if stopped:
+            self.c.logger.warning("vulnscan: weak-password check of %s stopped: %s", site.target.url, stopped)
+            self._login_incomplete(site, f"stopped early: {stopped}")
+        return out + [self._finding(
+            site, f"weak-password login check completed: {tried_users} user(s) tried, {weak} weak"
+                  + (" (partial)" if stopped else ""),
+            confidence="inconclusive" if stopped else "lead", summary=True,
+            evidence={"tool": "cms-check", "cms": label, "users_tried": tried_users, "weak": weak,
+                      "passwords_per_user": cap, "stopped": stopped})]
+
+    def _send(self, site: Site, method: str, path: str, *, body: bytes | None = None,
+              headers: dict[str, str] | None = None, read: int = 65536) -> dict[str, Any] | None:
+        """One budgeted request for the login check. ``None`` if the request failed."""
+        if site.requests >= self.vs.cms_max_requests:
+            site.partial = f"request cap ({self.vs.cms_max_requests}) reached"
+            raise _Budget
+        if not self.c.scope.in_time_window():
+            site.partial = "time window closed"
+            raise _Budget
+        site.requests += 1
+        try:
+            conn, resp = site.client.open(method, site.base + path.lstrip("/"), body=body, headers=headers)
+        except (OSError, ValueError) as exc:
+            self.c.logger.info("vulnscan: CMS login %s %s%s failed: %s", method, site.target.url, path, exc)
+            return None
+        try:
+            data = b""
+            try:
+                data = resp.read(read)
+            except OSError:
+                pass
+            return {"status": resp.status, "location": resp.getheader("location") or "",
+                    "retry_after": resp.getheader("retry-after"),
+                    "cookies": resp.msg.get_all("set-cookie") or [], "body": data}
+        finally:
+            conn.close()
+
+    def _login_prep(self, site: Site) -> dict[str, Any] | None:
+        """GET the login form and read the cookies and hidden fields a POST needs.
+
+        ``None`` means the form could not be read (so the site is not probed)."""
+        if site.cms == "wordpress":
+            # wp-login.php only checks that the test cookie is present, not its value.
+            return {"cookies": {"wordpress_test_cookie": "WP Cookie check"}, "fields": {}}
+        if site.cms == "drupal":
+            r = self._send(site, "GET", "user/login", read=262144)
+            if r is None:
+                return None
+            jar: dict[str, str] = {}
+            _merge_cookies(jar, r["cookies"])
+            m = _DRUPAL_FORM_BUILD_ID.search(r["body"].decode("utf-8", "replace"))
+            if not m:
+                return None
+            return {"cookies": jar, "fields": {"form_build_id": m.group(1), "form_id": "user_login_form"}}
+        # joomla
+        r = self._send(site, "GET", "administrator/index.php", read=262144)
+        if r is None:
+            return None
+        jar = {}
+        _merge_cookies(jar, r["cookies"])
+        m = _JOOMLA_TOKEN.search(r["body"].decode("utf-8", "replace"))
+        if not m:
+            return None
+        return {"cookies": jar, "fields": {m.group(1): "1", "option": "com_login", "task": "login"}}
+
+    def _login_attempt(self, site: Site, user: str, password: str,
+                       prep: dict[str, Any]) -> _LoginResult | None:
+        """One login POST. ``None`` if the request failed; updates ``prep`` in place."""
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        cookie = _cookie_header(prep["cookies"])
+        if cookie:
+            headers["Cookie"] = cookie
+        if site.cms == "wordpress":
+            fields = {"log": user, "pwd": password, "wp-submit": "Log In", "testcookie": "1"}
+            path = "wp-login.php"
+        elif site.cms == "drupal":
+            fields = {"name": user, "pass": password, "op": "Log in", **prep["fields"]}
+            path = "user/login"
+        else:  # joomla
+            fields = {"username": user, "passwd": password, **prep["fields"]}
+            path = "administrator/index.php"
+        r = self._send(site, "POST", path, body=urlencode(fields).encode(), headers=headers)
+        if r is None:
+            return None
+        _merge_cookies(prep["cookies"], r["cookies"])
+        if r["status"] in _LOGIN_THROTTLE_STATUSES or r["retry_after"]:
+            return _LoginResult(success=False, throttled=True, status=r["status"])
+        redirected = r["status"] in _REDIRECT_STATUSES
+        if site.cms == "wordpress":
+            success = (any(_WP_LOGGED_IN_COOKIE.match(c) for c in r["cookies"])
+                       or (redirected and "/wp-admin" in r["location"]))
+        elif site.cms == "drupal":
+            # A failed login re-renders the form (200); a success redirects away from it.
+            success = redirected and "/user/login" not in r["location"]
+            if not success:
+                nxt = _DRUPAL_FORM_BUILD_ID.search(r["body"].decode("utf-8", "replace"))
+                if nxt:
+                    prep["fields"]["form_build_id"] = nxt.group(1)
+        else:  # joomla: both success and failure redirect, so confirm with a GET
+            success = self._joomla_logged_in(site, prep) if redirected else False
+        return _LoginResult(success=success, throttled=False, status=r["status"])
+
+    def _joomla_logged_in(self, site: Site, prep: dict[str, Any]) -> bool:
+        """GET the admin home with the post-login cookies: control panel vs login form."""
+        cookie = _cookie_header(prep["cookies"])
+        r = self._send(site, "GET", "administrator/index.php",
+                       headers={"Cookie": cookie} if cookie else None, read=262144)
+        if r is None:
+            return False
+        _merge_cookies(prep["cookies"], r["cookies"])
+        body = r["body"].decode("utf-8", "replace")
+        if re.search(r"mod-login-username|option=com_login|name=[\"']username[\"']", body, re.I):
+            return False
+        return bool(re.search(r"task=logout|com_cpanel|control panel", body, re.I))
 
     def _nuclei(self, sites: list[Site]) -> list[Finding]:
         from .vuln_scan import NucleiPlan  # circular at import time

@@ -367,8 +367,18 @@ class ZapPassiveCheck:
         #: The crawl, once run, so the active scan can reuse its traffic.
         self.crawl: CrawlResult | None = None
 
-    def run(self, scan: WebAppScan) -> list[Finding]:
+    def run(self, scan: WebAppScan, *, discovered: list[str] | None = None,
+            dropped: list[str] | None = None) -> list[Finding]:
+        """Crawl ``scan.start_urls`` and passive-scan the traffic.
+
+        ``discovered`` names the start URLs that came from the port scan
+        (``webapp.include_discovered_services``) rather than the config, and
+        ``dropped`` the discovered ones left out because they are not in scope.
+        Both only go into the approval text and the evidence.
+        """
         c = self.c
+        discovered = list(discovered or [])
+        dropped = list(dropped or [])
         hosts: list[str] = []
         for url in scan.start_urls:
             host = endpoint_host(url)
@@ -376,6 +386,8 @@ class ZapPassiveCheck:
             if host not in hosts:
                 hosts.append(host)
         target = ", ".join(hosts)
+        found = (f" ({len(discovered)} of them web services found by the port scan)"
+                 if discovered else "")
 
         def incomplete(reason: str) -> None:
             c.mark_incomplete(re.escape("ZAP passive ["), "Passive web scan " + reason)
@@ -383,7 +395,7 @@ class ZapPassiveCheck:
         request = ActionRequest(
             phase=c.phase, target=target,
             description=(
-                f"Passive web scan: crawl {len(scan.start_urls)} start URL(s) with GET only "
+                f"Passive web scan: crawl {len(scan.start_urls)} start URL(s){found} with GET only "
                 f"(no forms, depth {scan.max_depth}, up to {scan.max_requests} requests at "
                 f"{c.config.scope.rate_limit_rps}/s, in-scope hosts and pinned addresses only), "
                 "then OWASP ZAP passive rules over the recorded traffic. ZAP itself sends nothing."
@@ -408,6 +420,8 @@ class ZapPassiveCheck:
         prefix = f"zap-passive-{stamp}"
         crawl: CrawlResult | None = None
         evidence: dict[str, Any] = {"start_urls": list(scan.start_urls), "zap_command": scan.zap_command}
+        if discovered or dropped:
+            evidence.update(discovered_start_urls=discovered, discovered_out_of_scope=dropped)
         alerts: list[dict[str, Any]] = []
         error: str | None = None
         left = 0

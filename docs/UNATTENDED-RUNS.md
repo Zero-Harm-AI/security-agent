@@ -73,6 +73,7 @@ The IDs are stable: configs name them, so they are never renamed.
 | `api_lockout_probe` | Account lockout probe (`apis[].lockout_probe`) |
 | `nuclei_cve_scan` | nuclei known-vulnerability (CVE) templates against in-scope web services (`vuln_scan`, see [`CVE-SCAN.md`](CVE-SCAN.md)) |
 | `nuclei_cms_scan` | nuclei templates for the CMS plugins, modules and themes found (`vuln_scan.cms_check`, see [`CMS-CHECKS.md`](CMS-CHECKS.md)) |
+| `cms_login_guessing` | Weak-password guessing against the CMS login for the user names found (`vuln_scan.cms_login_guessing`, see [`CMS-CHECKS.md`](CMS-CHECKS.md)) |
 
 The approval prompt shows the step ID (`high_impact=True step=zap_active_scan`),
 so an operator can see which ID to list.

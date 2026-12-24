@@ -7,7 +7,10 @@ The phase runs whatever the engagement configures, in this order:
   engagement's rate limit and request budget, out-of-scope links dropped) and
   OWASP ZAP runs its passive rules over the recorded traffic. ZAP sends
   nothing: its upstream proxy is a loopback sink. Needs ``active_scanning``
-  or approval, since the crawl sends many requests.
+  or approval, since the crawl sends many requests. With
+  ``webapp.include_discovered_services`` the crawl also starts at the root of
+  each in-scope http/https service the infrastructure phase identified (off
+  by default; see ``discovered_start_urls``).
 
 - C1 (``ai_llm``) and C2 (``ai_promptfoo``): garak and promptfoo probe an LLM
   endpoint for prompt injection and data exfiltration, in the order the
@@ -27,17 +30,22 @@ The phase runs whatever the engagement configures, in this order:
   and the ZAP API scan from the OpenAPI file; then password guessing and the
   lockout probe, last because they can lock accounts.
 
-With no start URLs, AI surfaces or APIs configured the phase is skipped.
+With no start URLs (configured or discovered), AI surfaces or APIs the phase
+is skipped.
 
-Start URLs, AI endpoints and APIs are named explicitly in the engagement
-config, so nothing a target returns can add one. Each one's host must pass
+AI endpoints, APIs and the active scan's targets are named explicitly in the
+engagement config, so nothing a target returns can add one. Discovered start
+URLs come from the agent's own port scan of the authorized scope, are checked
+against the scope again, and only ever get the passive crawl. Each one's host must pass
 ``ScopeGuard.require`` (preflight checks this too) and is pinned before any
 traffic is sent; every request in the phase shares one rate limiter.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..config import EngagementConfig, endpoint_host
 from ..pinned_http import RateLimiter
@@ -48,6 +56,7 @@ from .ai_promptfoo import PromptfooCheck
 from .api_auth import ApiAuthCheck
 from .api_schemathesis import SchemathesisCheck
 from .base import Component, Finding
+from .vuln_scan import discovered_service_urls
 from .zap_active import ZapActiveCheck, ZapApiScanCheck
 from .zap_passive import ZapPassiveCheck
 
@@ -80,6 +89,39 @@ def surface_scope_problems(config: EngagementConfig, scope: ScopeGuard) -> list[
     return problems
 
 
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    return f"{parts.scheme}://{endpoint_host(url).lower()}:{port}"
+
+
+def discovered_start_urls(config: EngagementConfig, scope: ScopeGuard,
+                          findings: list[Any]) -> tuple[list[str], list[str]]:
+    """``(kept, dropped)`` start URLs from the infrastructure phase's web services.
+
+    Each one is the root (``/``) of an http/https service nmap identified, the
+    same list the known-vulnerability scan uses. Origins that a configured
+    start URL already covers are left out (the configured URL wins). Hosts
+    that are not in scope are dropped, never requested. Empty unless
+    ``webapp.include_discovered_services`` is on.
+    """
+    if not config.webapp.include_discovered_services:
+        return [], []
+    covered = {_origin(u) for u in config.webapp.start_urls}
+    kept: list[str] = []
+    dropped: list[str] = []
+    for url, _source in discovered_service_urls(findings):
+        origin = _origin(url)
+        if origin in covered:
+            continue
+        covered.add(origin)
+        if scope.is_in_scope(endpoint_host(url)):
+            kept.append(url)
+        else:
+            dropped.append(url)
+    return kept, dropped
+
+
 class WebAppComponent(Component):
     phase = "webapp"
     #: Every tool this phase can use (``--check`` lists them all). An instance
@@ -96,6 +138,7 @@ class WebAppComponent(Component):
         tools: list[str] = []
         for tool, used in (
             (config.webapp.zap_command, config.webapp.start_urls
+             or config.webapp.include_discovered_services
              or any(api.zap_api_scan.enabled for api in config.apis)),
             ("garak", any("garak" in e.probers for e in surfaces.llm_endpoints)),
             ("promptfoo", any("promptfoo" in e.probers for e in surfaces.llm_endpoints)),
@@ -110,9 +153,14 @@ class WebAppComponent(Component):
         surfaces = self.config.ai_surfaces
         scan = self.config.webapp
         apis = self.config.apis
-        if not surfaces and not scan and not apis:
+        discovered, dropped = discovered_start_urls(self.config, self.scope, self.evidence.findings)
+        for url in dropped:
+            self.logger.warning("webapp: discovered web service %s is not in scope; not crawled", url)
+        if not surfaces and not scan and not apis and not discovered:
             raise NotImplementedError(
-                "WebApp phase: nothing configured (no webapp.start_urls, ai_surfaces or apis)."
+                "WebApp phase: nothing configured (no webapp.start_urls, ai_surfaces or apis)"
+                + (", and the port scan found no in-scope web services."
+                   if scan.include_discovered_services else ".")
             )
         # One limiter for the whole phase, so rate_limit_rps holds across the crawl and endpoints.
         limiter = RateLimiter(self.config.scope.rate_limit_rps)
@@ -123,10 +171,13 @@ class WebAppComponent(Component):
                 self.evidence.record(finding)
             findings.extend(new)
 
-        if scan:
+        if scan or discovered:
             passive = ZapPassiveCheck(self, limiter)
-            record(passive.run(scan))
-            if scan.active_scan.enabled:
+            crawl_scan = replace(scan, start_urls=[*scan.start_urls, *discovered])
+            record(passive.run(crawl_scan, discovered=discovered, dropped=dropped))
+            # The active scan gets the configured scan: its proxy routes only the
+            # listed start URLs' origins, so discovered pages are never attacked.
+            if scan and scan.active_scan.enabled:
                 record(ZapActiveCheck(self, limiter, passive.crawl).run(scan))
         for api in apis:
             check = ApiAuthCheck(self, limiter, api)

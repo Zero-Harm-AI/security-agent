@@ -156,7 +156,11 @@ Guides: [`CVE-SCAN.md`](CVE-SCAN.md), [`CMS-CHECKS.md`](CMS-CHECKS.md).
 **Asks first?** Always for nuclei: the templates send real exploit probes, so
 it is high impact (steps `nuclei_cve_scan` and `nuclei_cms_scan` can be
 pre-approved for unattended runs). The header read, the TLS check and the CMS
-check's own GETs ask unless `active_scanning` is permitted.
+check's own GETs ask unless `active_scanning` is permitted. The optional
+weak-password check (`cms_login_guessing`, WordPress/Drupal/Joomla logins) is
+high impact too (step `cms_login_guessing`) and, because it sends real login
+attempts that could lock an account, needs both `active_scanning` and
+`destructive_checks`.
 
 **You get:** one *lead* per CVE and host, with the CVE and CWE IDs, CVSS
 score and matched URL, plus a summary with the proxy's counts; a lead per
@@ -176,7 +180,11 @@ guide: [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md))
 - *How:* the agent itself visits the start URLs and follows links, using GET
   only (it never submits forms), and records the traffic in a HAR file. OWASP
   ZAP, a well-known web scanner, then reads that file and runs its passive
-  rules. ZAP sends nothing itself.
+  rules. ZAP sends nothing itself. With
+  `webapp.include_discovered_services: true` (off by default) it also starts
+  at every in-scope website the port scan found, not only the listed start
+  URLs. The active scan, API and AI checks below still use only what the
+  config lists.
 - *Asks first?* Yes, unless `active_scanning` is allowed.
 
 **b. Active web scan** (`zap_active.py`; guide:

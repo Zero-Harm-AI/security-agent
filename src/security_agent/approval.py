@@ -40,6 +40,8 @@ UNATTENDED_STEPS: dict[str, str] = {
     "api_lockout_probe": "Account lockout probe (apis[].lockout_probe)",
     "nuclei_cve_scan": "nuclei known-vulnerability (CVE) templates against in-scope web services (vuln_scan)",
     "nuclei_cms_scan": "nuclei templates for the CMS plugins, modules and themes found (vuln_scan.cms_check)",
+    "cms_login_guessing": "Weak-password guessing against the CMS login for the user names found "
+                          "(vuln_scan.cms_login_guessing)",
 }
 
 #: High-impact steps that always need a human, with the reason. Listing one of

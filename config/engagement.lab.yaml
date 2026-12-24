@@ -52,6 +52,9 @@ webapp:
   start_urls:
     - "http://127.0.0.1:3000/"
     - "http://127.0.0.1:3000/rest/products/search?q=apple"
+  # true would also crawl every lab web service the port scan finds (VAmPI,
+  # httpd, WordPress, ...), sharing the 50 requests below; raise max_requests first.
+  include_discovered_services: false
   max_requests: 50
   max_depth: 2
   fetch_robots: true
@@ -184,6 +187,8 @@ vuln_scan:
   # they get only the detection GET. To see it work, start the optional
   # WordPress target in LAB-SETUP.md (127.0.0.1:8082 in urls above).
   cms_check: true
+  # Latest releases of themes and Drupal modules: security-agent --update-cms-data lab/cms-data
+  cms_data: "lab/cms-data"
 
 require_human_approval: true
 

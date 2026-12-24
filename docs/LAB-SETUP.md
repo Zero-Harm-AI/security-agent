@@ -304,8 +304,104 @@ curl -s http://127.0.0.1:8082/wp-content/plugins/contact-form-7/readme.txt | gre
 Then add it to the lab config's `vuln_scan` section:
 `urls: ["http://127.0.0.1:8082/"]` (next to the Apache target if you run that
 too). The CVE data needs a fresh `--update-cve-data lab/cve-data`, because
-WordPress was added to its product list. Stop it when you are done:
+WordPress was added to its product list. For outdated themes, fetch the
+release data the lab config's `cms_data` points to (goes online to
+api.wordpress.org):
+
+```bash
+uv run security-agent --update-cms-data lab/cms-data
+``` Stop it when you are done:
 `docker stop sa-lab-wp sa-lab-wp-db` and `docker network rm sa-lab-wp`.
+
+### Optional: a Drupal site for the CMS check
+
+To exercise the CMS check against Drupal, run Drupal 10 on 127.0.0.1:8083. It
+uses its bundled SQLite database, so there is no separate database container:
+
+```bash
+docker run -d --rm --name sa-lab-drupal -p 127.0.0.1:8083:80 drupal:10-apache
+```
+
+Then open http://127.0.0.1:8083 in a browser and run the installer: choose the
+Standard profile, pick **SQLite** as the database type, and on the last step
+set the maintenance account user name to `admin` and its password to one that
+is in the lab config's `cms_login_wordlist` below (for example `Password1234`),
+so the weak-password check has something to find. The install writes inside the
+container only, so it is gone when you stop it.
+
+Check it answers and names itself:
+
+```bash
+curl -s http://127.0.0.1:8083/ | grep -o 'Drupal [0-9]*' | head -1
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8083/user/login
+```
+
+A default Standard install does not expose the user list to anonymous visitors
+(JSON:API is not enabled), so the CMS check usually lists no Drupal user names;
+the weak-password check then works from `cms_login_usernames` or the default
+`admin` name. Stop it when done: `docker stop sa-lab-drupal`.
+
+### Optional: a Joomla site for the CMS check
+
+To exercise the CMS check against Joomla, run Joomla 5 on 127.0.0.1:8084 with a
+MySQL service. The Joomla image installs itself from environment variables, so
+no browser step is needed:
+
+```bash
+docker network create sa-lab-joomla
+docker run -d --rm --name sa-lab-joomla-db --network sa-lab-joomla -e MYSQL_ROOT_PASSWORD=labroot -e MYSQL_DATABASE=joomla -e MYSQL_USER=joomla -e MYSQL_PASSWORD=joomlalab mysql:8
+docker run -d --rm --name sa-lab-joomla --network sa-lab-joomla -p 127.0.0.1:8084:80 -e JOOMLA_DB_HOST=sa-lab-joomla-db -e JOOMLA_DB_USER=joomla -e JOOMLA_DB_PASSWORD=joomlalab -e JOOMLA_DB_NAME=joomla -e JOOMLA_SITE_NAME="SA Lab" -e JOOMLA_ADMIN_USER="SA Lab Admin" -e JOOMLA_ADMIN_USERNAME=admin -e JOOMLA_ADMIN_PASSWORD=Password1234 -e JOOMLA_ADMIN_EMAIL=lab@example.invalid joomla:5-apache
+```
+
+Give MySQL and the Joomla install about a minute (the first start builds the
+database). The admin login name is `admin` and its password `Password1234`,
+which is in the lab config's `cms_login_wordlist` below, so the weak-password
+check can find it. Joomla cannot be enumerated from outside, so the check works
+from `cms_login_usernames` or the default `admin` name.
+
+Check the admin login form is up (it carries the CSRF token the check reads):
+
+```bash
+curl -s http://127.0.0.1:8084/administrator/ | grep -o 'Joomla' | head -1
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8084/administrator/index.php
+```
+
+If the image you pulled does not auto-install, open http://127.0.0.1:8084 and
+complete the web installer with the same database settings and admin account.
+Stop it when done: `docker stop sa-lab-joomla sa-lab-joomla-db` and
+`docker network rm sa-lab-joomla`.
+
+### Turn on the weak-password check for the CMS sites
+
+To run the weak-password check ([`CMS-CHECKS.md`](CMS-CHECKS.md)) against these
+sites, add their URLs to the lab config's `vuln_scan` section and turn the
+check on. It POSTs real logins, so it also needs `active_scanning` and
+`destructive_checks`:
+
+```yaml
+permissions:
+  active_scanning: true
+  destructive_checks: true
+vuln_scan:
+  enabled: true
+  cms_check: true
+  urls:
+    - "http://127.0.0.1:8082/"
+    - "http://127.0.0.1:8083/"
+    - "http://127.0.0.1:8084/"
+  cms_login_guessing: true
+  cms_login_wordlist: ["password", "changeme", "Password1234"]
+  cms_login_usernames: ["admin"]
+```
+
+With that, expect `Drupal weak-password login succeeded for user admin` and
+`Joomla weak-password login succeeded for user admin` (confirmed, `OWASP-A07`),
+each recording the `wordlist_index`, plus a `weak-password login check
+completed` summary per site. The check asks for approval at the terminal unless
+you add `cms_login_guessing` to `unattended_approvals` (and set
+`require_human_approval: false`). To see it find the WordPress admin too,
+reinstall the WordPress target above with `--admin_password=Password1234`
+instead of `lab-only-pass`.
 
 ### Optional: Juice Shop's chatbot challenges
 
@@ -497,8 +593,9 @@ run before it), `audit.log`, and raw tool output under `artifacts/`.
   WordPress, Drupal or Joomla site found on N web service(s); CMS checks
   skipped`, after one GET per service. With it: `WordPress site found:
   WordPress 6.4.2, N add-on(s) seen` (Contact Form 7 5.8 and the default
-  theme, plus any popular plugin the readme probe finds), `add-on(s) seen
-  are behind the latest release`, a core CVE lead from the NVD data,
+  theme, plus any popular plugin the readme probe finds), `plugin
+  contact-form-7 5.8 is behind the latest release` (and the theme too once
+  `--update-cms-data` has run), a core CVE lead from the NVD data,
   `XML-RPC is enabled`, `login page is reachable`, `readme.html shows the
   WordPress version`, and `user names can be listed` (the admin wrote the
   sample post, so the REST API lists `labadmin`). At the lab's critical/high
@@ -508,7 +605,11 @@ run before it), `audit.log`, and raw tool output under `artifacts/`.
   `intrusive`. Add `medium` and `low` to `severities` to run them (that also
   makes the CVE scan much longer). Akismet ships with the image but is
   probably not reported, because its `.htaccess` only serves its CSS, JS and
-  images, not `readme.txt`.
+  images, not `readme.txt`. With the optional Drupal and Joomla targets you
+  also get `Drupal site found` / `Joomla site found`, and if the weak-password
+  check is on, `Drupal weak-password login succeeded for user admin` and
+  `Joomla weak-password login succeeded for user admin` (confirmed), each with
+  a `weak-password login check completed` summary.
 - **Crawl + ZAP.** Juice Shop is a single-page app and the crawler doesn't
   run JavaScript, so it records only a handful of pages (the start page,
   robots.txt, and links such as `/ftp`). In the ZAP summary finding, check

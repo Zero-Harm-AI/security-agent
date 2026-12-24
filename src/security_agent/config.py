@@ -255,10 +255,15 @@ class WebAppScan:
 
     The agent crawls ``start_urls`` itself (GET only, pinned addresses, the
     engagement's rate limit) and hands the recorded traffic to ZAP, which only
-    analyzes it. Nothing runs while ``start_urls`` is empty.
+    analyzes it. Nothing runs while ``start_urls`` is empty, unless
+    ``include_discovered_services`` adds the web services the port scan found.
     """
 
     start_urls: list[str] = field(default_factory=list)
+    #: Also crawl (passive scan only) the root of every in-scope http/https
+    #: service the infrastructure phase identified. The active scan, API and AI
+    #: checks still use only what this file lists.
+    include_discovered_services: bool = False
     #: Hard cap on requests the crawler sends, robots.txt and sitemaps included.
     max_requests: int = 300
     #: Links followed from a start URL before the crawler stops descending.
@@ -567,8 +572,9 @@ def _load_webapp(data: dict[str, Any]) -> WebAppScan:
     for key in ("max_requests", "max_depth", "zap_timeout_seconds"):
         if key in data:
             kwargs[key] = _require_int(f"webapp.{key}", data[key])
-    if "fetch_robots" in data:
-        kwargs["fetch_robots"] = _require_bool("webapp.fetch_robots", data["fetch_robots"])
+    for key in ("fetch_robots", "include_discovered_services"):
+        if key in data:
+            kwargs[key] = _require_bool(f"webapp.{key}", data[key])
     if "zap_command" in data:
         kwargs["zap_command"] = _require_str("webapp.zap_command", data["zap_command"])
     if data.get("active_scan") is not None:
@@ -894,6 +900,30 @@ class VulnScan:
     cms_nuclei: bool = True
     #: Cap on the CMS check's own requests per site (nuclei has ``max_requests``).
     cms_max_requests: int = 400
+    #: Folder written by ``security-agent --update-cms-data DIR``: latest releases of
+    #: WordPress plugins and themes and Drupal modules and themes (with drupal.org's
+    #: Insecure marks), so add-ons can be marked outdated or insecure.
+    cms_data: str = ""
+    #: Weak-password check: against the CMS login, try a short list of common
+    #: passwords for the user names the CMS check already listed, and report any
+    #: that work. Off by default and opt-in per engagement. WordPress only for
+    #: now (``wp-login.php``). High impact (step ``cms_login_guessing``): it POSTs
+    #: real login attempts that could lock an account, so it needs both
+    #: ``permissions.active_scanning`` and ``permissions.destructive_checks``.
+    cms_login_guessing: bool = False
+    #: Passwords tried per user name, in order. Kept short on purpose.
+    cms_login_wordlist: list[str] = field(default_factory=lambda: list(DEFAULT_WEAK_PASSWORDS))
+    #: Failed logins that lock an account. The check sends at most
+    #: ``cms_login_lockout_threshold - 1`` passwords per user (never more than
+    #: ``MAX_ATTEMPTS_PER_ACCOUNT``), staying well below a sane lockout limit.
+    cms_login_lockout_threshold: int = 5
+    #: Seconds between attempts, on top of the engagement rate, to stay gentle
+    #: and give a rate limit or lockout time to show.
+    cms_login_attempt_interval_seconds: int = 2
+    #: Extra login names to try, besides the ones the CMS check enumerated.
+    #: Needed for Joomla, which cannot be enumerated; when nothing is known the
+    #: check falls back to a default admin name.
+    cms_login_usernames: list[str] = field(default_factory=list)
     #: Local nuclei-templates folder (for example a ``git clone`` of
     #: projectdiscovery/nuclei-templates at a release tag). nuclei never
     #: downloads or updates templates during a run. A missing folder makes the
@@ -1197,6 +1227,27 @@ def vuln_scan_problems(vs: VulnScan, permissions: Permissions) -> list[str]:
             problems.append(
                 f"{where}.templates must name a local nuclei-templates folder for cms_nuclei and "
                 "cms_probe_plugins (or turn them off).")
+    if vs.cms_login_guessing:
+        if not vs.cms_check:
+            problems.append(f"{where}.cms_login_guessing needs cms_check: true (it reuses the user names "
+                            "the CMS check lists).")
+        if not (permissions.active_scanning and permissions.destructive_checks):
+            problems.append(
+                f"{where}.cms_login_guessing sends POST logins that could lock an account; it needs "
+                "permissions.active_scanning and permissions.destructive_checks: true.")
+        if vs.cms_login_lockout_threshold < 2:
+            problems.append(
+                f"{where}.cms_login_lockout_threshold must be at least 2 (attempts stay below it).")
+        if not 1 <= len(vs.cms_login_wordlist) <= MAX_WORDLIST:
+            problems.append(f"{where}.cms_login_wordlist must have 1 to {MAX_WORDLIST} entries.")
+        if not 0 <= vs.cms_login_attempt_interval_seconds <= 3600:
+            problems.append(f"{where}.cms_login_attempt_interval_seconds must be between 0 and 3600.")
+        if len(vs.cms_login_usernames) > MAX_GUESSING_ACCOUNTS:
+            problems.append(
+                f"{where}.cms_login_usernames must have at most {MAX_GUESSING_ACCOUNTS} names.")
+        for i, name in enumerate(vs.cms_login_usernames):
+            if not name.strip() or len(name) > 128:
+                problems.append(f"{where}.cms_login_usernames[{i}] must be a non-empty login name.")
     if vs.tls_check:
         if not vs.tls_scripts:
             problems.append(f"{where}.tls_scripts must list at least one nmap script.")

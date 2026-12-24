@@ -6,8 +6,11 @@ It is passive in ZAP's sense: no attack payloads, no form submissions, GET
 requests only. It still sends real requests (one per page it visits), so it
 goes through the approval gate like the other webapp checks.
 
-The engagement names where to start under `webapp.start_urls`. With no start
-URLs (and no `ai_surfaces` or `apis`), the webapp phase is skipped as before.
+The engagement names where to start under `webapp.start_urls`. It can also
+let the crawl start at every in-scope website the port scan found (see
+[Crawling websites the port scan found](#crawling-websites-the-port-scan-found)).
+With no start URLs of either kind (and no `ai_surfaces` or `apis`), the webapp
+phase is skipped as before.
 The optional active scan that follows it (ZAP's injection and XSS rules) is
 described in [`WEBAPP-ACTIVE-SCAN.md`](WEBAPP-ACTIVE-SCAN.md).
 
@@ -80,6 +83,7 @@ proxy the agent controls, that terminates TLS so it can check each request.
 ```yaml
 webapp:
   start_urls: ["https://staging.example.com/"]   # each host must be in scope
+  include_discovered_services: false  # also crawl the websites the port scan found (see below)
   max_requests: 300        # hard cap, 1-10000
   max_depth: 5             # links from a start URL, 0-20
   fetch_robots: true       # also read /robots.txt and /sitemap.xml for links
@@ -93,6 +97,44 @@ webapp:
 Unknown keys and wrongly typed values are rejected, as in the rest of the
 config.
 
+## Crawling websites the port scan found
+
+By default the crawl starts only at the addresses listed in `start_urls`. Set
+`webapp.include_discovered_services: true` to also crawl every website the
+port scan found, without listing each one:
+
+- **Where they come from.** The infrastructure phase (`nmap -sV`) names the
+  service on each open port. Every TCP service it calls `http`, `https`,
+  `http-alt`, `http-proxy` or similar becomes a start URL at that service's
+  root (`/`). This is the same list the known-vulnerability scan uses with
+  `vuln_scan.include_discovered_services` (see [`CVE-SCAN.md`](CVE-SCAN.md)):
+  https when nmap says so, the service name says so, or the port is 443,
+  4443, 8443 or 9443. A domain target is crawled by name, an IP or range
+  target by the address nmap reported. The infrastructure phase has to run
+  in the same run; on its own the webapp phase finds nothing to add.
+- **Scope.** Each discovered host is checked against the scope again.
+  Out-of-scope ones are never requested: they are logged and listed in the
+  summary finding as `discovered_out_of_scope`. The crawl then treats the
+  discovered start URLs like listed ones (pinned addresses, in-scope links
+  only, GET only, skip patterns).
+- **Listed URLs win.** When a listed start URL is already on the same
+  origin (scheme, host and port), the discovered root is not added, so
+  `https://shop.example.com/app/` stays the only starting point there.
+- **One budget.** All start URLs share `max_requests`. Each one's first page
+  is fetched before any links are followed, but a large port scan can still
+  leave little budget per site, so raise `max_requests` when you turn this
+  on. The approval request says how many start URLs came from the port
+  scan, and the summary finding lists them as `discovered_start_urls`.
+- **Passive only.** Only this crawl and ZAP's passive rules use the
+  discovered sites. The active scan's proxy routes only the listed
+  `start_urls` origins (it skips crawled pages on other origins), and API and
+  AI checks use only what `apis` and `ai_surfaces` list, because they send
+  attack traffic or need details a port scan cannot find (API definitions,
+  test logins, the chat format).
+
+`security-agent --check` checks for ZAP when this is on, even if no start
+URLs are listed.
+
 ## Installing ZAP
 
 ZAP 2.12 or later is needed (the scan configures ZAP's upstream proxy through
@@ -104,7 +146,7 @@ the `network` API, which arrived in 2.12). ZAP needs Java 17+.
   on `PATH` or set `zap_command` to its full path.
 
 `security-agent --check` lists ZAP (under the name in `zap_command`) when the
-engagement has start URLs. A missing ZAP is a warning by default: the phase
+engagement has start URLs or `include_discovered_services` is on. A missing ZAP is a warning by default: the phase
 records an inconclusive finding and sends nothing. Add it to `required_tools`
 or use `--strict` to make it blocking.
 
