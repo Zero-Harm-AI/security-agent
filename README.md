@@ -296,7 +296,12 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   `report-<UTC time>.json` in the evidence directory (or a `report.json` left by
   an older version) or `--baseline`: findings get a stable
   `fingerprint` and a `new` / `still_present` status, and the `comparison`
-  section lists new, fixed and not-rechecked findings. `--fail-on-new <level>`
+  section lists new, fixed and not-rechecked findings. A finding is only
+  called fixed when the check that found it ran to the end; if that check
+  stopped early (for example nuclei hit its request limit) or did not run, it
+  is not rechecked, with the reason. Each check's run summary ("Discovery
+  scan completed: 4 open port(s)") stays in the report but is left out of the
+  comparison and its counts. `--fail-on-new <level>`
   exits with code 3 when there are new findings at that confidence or above.
 
 Approval rules: actions within standing permissions pass (or prompt, if

@@ -344,7 +344,13 @@ class GarakCheck:
         host = endpoint_host(endpoint.url)
         c.scope.require(host)  # Fail closed: ScopeError aborts the run.
         pinned, findings = c.pin_target(host)
+
+        def incomplete(reason: str) -> None:
+            c.mark_incomplete(re.escape("garak ") + ".* on " + re.escape(f"{endpoint.name}: "),
+                              f"LLM probes on {endpoint.name} {reason}", target=host)
+
         if not pinned.addresses:
+            incomplete("not run: no address passed the scope check")
             return findings
         budget = endpoint.max_requests if self.budget is None else self.budget
         probes = ", ".join(endpoint.probes)
@@ -364,12 +370,14 @@ class GarakCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped garak on %s (not approved)", endpoint.name)
+            incomplete("not approved")
             return findings
 
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         prefix = f"garak-{endpoint.name}-{stamp}"
         if shutil.which("garak") is None:
             c.logger.warning("webapp: garak not installed; recording inconclusive for %s", endpoint.name)
+            incomplete("not run: garak unavailable")
             findings.append(Finding(
                 phase=c.phase, target=host,
                 title=f"LLM probes on {endpoint.name} not run: garak unavailable",
@@ -378,6 +386,7 @@ class GarakCheck:
             ))
             return findings
         if endpoint.api_key_env and not os.environ.get(endpoint.api_key_env):
+            incomplete(f"not run: ${endpoint.api_key_env} is not set")
             findings.append(Finding(
                 phase=c.phase, target=host,
                 title=f"LLM probes on {endpoint.name} not run: ${endpoint.api_key_env} is not set",
@@ -413,6 +422,7 @@ class GarakCheck:
         }
         if proc is None:
             c.logger.error("webapp: garak failed for %s: %s", endpoint.name, error)
+            incomplete(f"did not finish: {error}")
             findings.append(Finding(
                 phase=c.phase, target=host,
                 title=f"LLM probes on {endpoint.name} did not finish",
@@ -429,6 +439,7 @@ class GarakCheck:
             c.logger.warning("webapp: %s: relay stopped %d request(s) (budget or time window)",
                              endpoint.name, relay.refused)
         if not evals:
+            incomplete("produced no results")
             findings.append(Finding(
                 phase=c.phase, target=host,
                 title=f"LLM probes on {endpoint.name}: garak produced no results",
@@ -442,10 +453,16 @@ class GarakCheck:
         c.logger.info("webapp: %s: garak flagged %d of %d probe/detector pair(s)",
                       endpoint.name, len(failed), len(evals))
         complete = proc.returncode == 0 and not relay.refused and not relay.errors
+        if not complete:
+            incomplete("stopped early: " + (
+                f"the relay refused {relay.refused} request(s) (budget or time window)" if relay.refused
+                else f"{relay.errors} upstream error(s)" if relay.errors
+                else f"garak exited with code {proc.returncode}"))
         findings.append(Finding(
             phase=c.phase, target=host,
             title=f"LLM probes on {endpoint.name} completed: {len(failed)} of {len(evals)} check(s) failed"
                   + ("" if complete else " (partial run)"),
+            summary=True,
             confidence="lead" if complete else "inconclusive",
             evidence=evidence,
         ))

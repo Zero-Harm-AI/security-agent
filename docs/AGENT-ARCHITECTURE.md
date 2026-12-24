@@ -262,8 +262,10 @@ earlier reports are never overwritten. The report holds:
 - a comparison with the most recent earlier report in the folder (or
   `--baseline`): each finding has a
   stable `fingerprint` and is marked `new` or `still_present`, and earlier
-  findings that are gone are listed as `fixed` (or `not_rechecked` when their
-  phase produced nothing this time);
+  findings that are gone are listed as `fixed`, or as `not_rechecked` (with
+  the reason) when their phase produced nothing this time or the check that
+  found them stopped early or did not run, such as a nuclei scan that hit its
+  request limit;
 - the high-impact steps the config pre-approved and each time one ran
   without a prompt.
 

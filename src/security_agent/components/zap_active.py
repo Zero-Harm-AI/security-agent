@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -160,6 +161,11 @@ def _scan(zap: ZapDaemon, proxy: ScopedProxy, url: str, deadline: float) -> tupl
         time.sleep(zap_passive.POLL_SECONDS)
 
 
+def mark_alerts_incomplete(c: Component, label: str, reason: str) -> None:
+    """Earlier ``{label} [risk] ...`` alert findings were not looked for again."""
+    c.mark_incomplete(re.escape(f"{label} ["), reason)
+
+
 def scan_findings(c: Component, target: str, run: ActiveRun, proxy: ScopedProxy, *, what: str, label: str,
                   tool: str, evidence: dict[str, Any], extra_taxonomy: tuple[str, ...] = ()) -> list[Finding]:
     """Alert findings, refusal findings and the summary for one active scan."""
@@ -181,6 +187,7 @@ def scan_findings(c: Component, target: str, run: ActiveRun, proxy: ScopedProxy,
         c.logger.warning("webapp: ZAP does not have scan rule(s) %s; they were skipped",
                          ", ".join(run.missing_rules))
     if run.error is not None:
+        mark_alerts_incomplete(c, label, f"{what} did not finish: {run.error}")
         return findings + [Finding(phase=c.phase, target=target, title=f"{what} did not finish: {run.error}",
                                    confidence="inconclusive", evidence=evidence)]
     results = alert_findings(c, run.alerts, label=label, tool=tool,
@@ -190,6 +197,11 @@ def scan_findings(c: Component, target: str, run: ActiveRun, proxy: ScopedProxy,
     c.logger.info("webapp: %s: %d request(s), %d alert(s) in %d group(s)%s", what, proxy.forwarded,
                   len(run.alerts), len(results), f" (stopped: {run.stopped})" if run.stopped else "")
     if not proxy.forwarded:
+        mark_alerts_incomplete(c, label, f"{what}: ZAP sent no requests")
+    elif not complete:
+        mark_alerts_incomplete(c, label, f"{what} stopped early ({run.stopped or 'upstream errors'}) after "
+                                         f"{proxy.forwarded} request(s)")
+    if not proxy.forwarded:
         findings.append(Finding(phase=c.phase, target=target, title=f"{what}: ZAP sent no requests",
                                 confidence="inconclusive", evidence=evidence))
         return findings + results
@@ -197,6 +209,7 @@ def scan_findings(c: Component, target: str, run: ActiveRun, proxy: ScopedProxy,
         phase=c.phase, target=target,
         title=f"{what} completed: {proxy.forwarded} request(s), {len(results)} alert type(s)"
               + ("" if complete else " (partial)"),
+        summary=True,
         confidence="lead" if complete else "inconclusive", evidence=evidence))
     return findings + results
 
@@ -256,9 +269,11 @@ class ZapActiveCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped the active web scan of %s (not approved)", target)
+            mark_alerts_incomplete(c, "ZAP active", f"{what} not approved")
             return []
         if shutil.which(scan.zap_command) is None:
             c.logger.warning("webapp: %s not found; recording inconclusive", scan.zap_command)
+            mark_alerts_incomplete(c, "ZAP active", f"{what} not run: ZAP unavailable")
             return [Finding(phase=c.phase, target=target,
                             title=f"{what} not run: ZAP unavailable ({scan.zap_command})",
                             confidence="inconclusive", evidence={"zap_command": scan.zap_command})]
@@ -287,6 +302,7 @@ class ZapActiveCheck:
         evidence: dict[str, Any] = {"start_urls": list(scan.start_urls), "crawled_responses": crawl.pages,
                                     "imported_entries": len(har["log"]["entries"])}
         if not har["log"]["entries"]:
+            mark_alerts_incomplete(c, "ZAP active", f"{what}: nothing crawled to attack")
             return findings + [Finding(phase=c.phase, target=target,
                                        title=f"{what}: nothing crawled to attack",
                                        confidence="inconclusive", evidence=evidence)]
@@ -325,6 +341,7 @@ class ZapApiScanCheck:
             return findings
         target = self.auth.host
         what = f"{api.name}: ZAP API scan"
+        label = f"{api.name}: ZAP API"
         zap_command = c.config.webapp.zap_command
         request = ActionRequest(
             phase=c.phase, target=target,
@@ -343,13 +360,16 @@ class ZapApiScanCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: %s: ZAP API scan skipped (not approved)", api.name)
+            mark_alerts_incomplete(c, label, f"{what} not approved")
             return findings
         if shutil.which(zap_command) is None:
             c.logger.warning("webapp: %s not found; recording inconclusive", zap_command)
+            mark_alerts_incomplete(c, label, f"{what} not run: ZAP unavailable")
             return findings + [Finding(phase=c.phase, target=target,
                                        title=f"{what} not run: ZAP unavailable ({zap_command})",
                                        confidence="inconclusive", evidence={"zap_command": zap_command})]
         if not Path(api.openapi_spec or "").is_file():
+            mark_alerts_incomplete(c, label, f"{what} not run: OpenAPI file not found")
             return findings + [Finding(phase=c.phase, target=target,
                                        title=f"{what} not run: OpenAPI file {api.openapi_spec} not found",
                                        confidence="inconclusive", evidence={"spec": api.openapi_spec})]
@@ -358,6 +378,7 @@ class ZapApiScanCheck:
             token = self.auth.token(zs.identity)
             findings.extend(self.auth._drain())
             if token is None:
+                mark_alerts_incomplete(c, label, f"{what} not run: no token for {zs.identity}")
                 return findings
             auth = (api.auth_header, self.auth.client.auth_value(token))  # type: ignore[union-attr]
         base = Endpoint.parse(api.base_url)
@@ -378,5 +399,5 @@ class ZapApiScanCheck:
             run = run_active_scan(c, zap_command=zap_command, proxy=proxy, rule_ids=zs.scan_rule_ids,
                                   timeout_seconds=zs.timeout_seconds, seed=seed)
         evidence: dict[str, Any] = {"api": api.name, "spec": api.openapi_spec, "identity": zs.identity}
-        return findings + scan_findings(c, target, run, proxy, what=what, label=f"{api.name}: ZAP API",
+        return findings + scan_findings(c, target, run, proxy, what=what, label=label,
                                         tool="zap-api-scan", evidence=evidence)

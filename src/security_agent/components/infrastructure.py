@@ -216,6 +216,7 @@ class InfrastructureComponent(Component):
         findings = [Finding(
             phase=self.phase, target=target,
             title=f"Service detection completed: {len(identified)} service(s) identified",
+            summary=True,
             confidence="lead" if proc.returncode == 0 else "inconclusive",
             evidence=summary_evidence,
         )]

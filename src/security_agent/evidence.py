@@ -128,6 +128,7 @@ class EvidenceStore:
         self._logger = logger
         self._findings: list[Any] = []
         self._unattended_used: list[dict[str, Any]] = []
+        self._incomplete: list[dict[str, Any]] = []
         #: Comparison section of the last report written (see report_diff).
         self.comparison: dict[str, Any] | None = None
         #: Path of the report the last write_report() call wrote.
@@ -227,6 +228,25 @@ class EvidenceStore:
         """Note that a pre-approved high-impact step ran without a prompt."""
         self._unattended_used.append(dict(entry))
 
+    def mark_incomplete(self, phase: str, titles: str, reason: str, *, target: str | None = None) -> None:
+        """Note that a check stopped early or did not run.
+
+        ``titles`` is a regular expression matched at the start of the titles
+        of the findings the check produces (``re.escape("nuclei ")``), and
+        ``target`` limits it to one target. When this run's report is compared
+        with an earlier one, earlier findings it matches that this run did not
+        find again are listed as ``not_rechecked`` with ``reason``, never as
+        ``fixed``: the check did not look for them again.
+        """
+        re.compile(titles)  # fail at the call site, not while writing the report
+        entry = {"phase": phase, "titles": titles, "reason": reason, "target": target}
+        if entry not in self._incomplete:
+            self._incomplete.append(entry)
+
+    @property
+    def incomplete_checks(self) -> list[dict[str, Any]]:
+        return [dict(e) for e in self._incomplete]
+
     @property
     def unattended_approvals_used(self) -> list[dict[str, Any]]:
         return [dict(e) for e in self._unattended_used]
@@ -263,7 +283,12 @@ class EvidenceStore:
         records = self.to_dicts()
         for r in records:
             r["fingerprint"] = fingerprint(r)
-        self.comparison = compare(records, previous, baseline_path=baseline_path, problem=problem)
+        # The title patterns are written by the agent, not taken from the target,
+        # and must stay as they are to match; reasons and targets are redacted
+        # like the findings they are compared with.
+        incomplete = [{**self._redact_value(e), "titles": e["titles"]} for e in self._incomplete]
+        self.comparison = compare(records, previous, baseline_path=baseline_path, problem=problem,
+                                  incomplete=incomplete)
         by_confidence: dict[str, list[dict[str, Any]]] = {k: [] for k in _CONFIDENCE_ORDER}
         for r in records:
             by_confidence.setdefault(r.get("confidence", "lead"), []).append(r)
@@ -275,6 +300,7 @@ class EvidenceStore:
             "findings": by_confidence,
             "taxonomy": group_by_taxonomy(records),
             "comparison": self.comparison,
+            "incomplete_checks": incomplete,
             "unattended_approvals": {
                 "allowed": list(unattended_allowed),
                 "used": self._redact_value(self._unattended_used),

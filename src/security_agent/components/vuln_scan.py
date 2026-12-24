@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -276,6 +277,25 @@ class NucleiRun:
     seconds: float = 0.0
 
 
+#: Titles of the per-vulnerability findings nuclei produces (see ``_group``).
+NUCLEI_TITLES = re.escape("nuclei ")
+
+
+def nuclei_incomplete_reason(run: NucleiRun, proxy: ScopedProxy, what: str) -> str | None:
+    """Why a nuclei run did not check everything it was given, or None if it did."""
+    if run.error is not None:
+        return f"{what} did not run: {run.error}"
+    if run.stopped:
+        return f"{what} stopped early ({run.stopped}) after {proxy.forwarded} request(s)"
+    if not proxy.forwarded and not run.output.strip():
+        return f"{what}: nuclei sent no requests"
+    if run.returncode != 0:
+        return f"{what}: nuclei exited with code {run.returncode}"
+    if proxy.errors:
+        return f"{what}: {proxy.errors} request(s) failed upstream"
+    return None
+
+
 class VulnScanComponent(Component):
     phase = "vulnscan"
     #: Listed by ``--check``. An instance narrows this to what its engagement uses.
@@ -380,11 +400,18 @@ class VulnScanComponent(Component):
             step=plan.step,
             targets=tuple(hosts),
         )
+
+        def incomplete(reason: str, which: list[str] = hosts) -> None:
+            for host in which:
+                self.mark_incomplete(NUCLEI_TITLES, reason, target=host)
+
         if not self.approval.request(request):
             self.logger.info("vulnscan: skipped the %s of %s (not approved)", what.lower(), label)
+            incomplete(f"{what} not approved")
             return []
         if shutil.which(vs.nuclei_command) is None:
             self.logger.warning("vulnscan: %s not found; recording inconclusive", vs.nuclei_command)
+            incomplete(f"{what} not run: nuclei unavailable")
             return [Finding(
                 phase=self.phase, target=label,
                 title=f"{what} not run: nuclei unavailable ({vs.nuclei_command})",
@@ -392,6 +419,7 @@ class VulnScanComponent(Component):
         templates = plan.templates
         if not templates.exists():
             self.logger.warning("vulnscan: templates folder %s not found; recording inconclusive", templates)
+            incomplete(f"{what} not run: templates folder not found")
             return [Finding(
                 phase=self.phase, target=label,
                 title=f"{what} not run: templates folder {plan.shown_templates or templates} not found",
@@ -411,6 +439,8 @@ class VulnScanComponent(Component):
             route = Route(virtual_authority(len(routes) + 1, plan.route_label), client)
             routes.append(route)
             scanned[route.virtual_origin + (urlsplit(t.url).path or "/")] = t
+        unpinned = [h for h in hosts if h not in {t.host for t in scanned.values()}]
+        incomplete(f"{what} not run: no address passed the scope check", unpinned)
         if not routes:
             return findings
 
@@ -440,6 +470,9 @@ class VulnScanComponent(Component):
             run = self._run_nuclei(cmd, work, out_file, proxy, vs.timeout_seconds)
             evidence["command"] = cmd
 
+        reason = nuclei_incomplete_reason(run, proxy, what)
+        if reason:
+            incomplete(reason, [h for h in hosts if h not in unpinned])
         return findings + self._findings(label, run, proxy, evidence, what)
 
     def _run_nuclei(self, cmd: list[str], work: Path, out_file: Path, proxy: ScopedProxy,
@@ -535,6 +568,7 @@ class VulnScanComponent(Component):
             phase=self.phase, target=label,
             title=f"{what} completed: {len(grouped)} known vulnerability finding(s)"
                   + ("" if complete else " (partial)"),
+            summary=True,
             confidence="lead" if complete else "inconclusive", evidence=evidence))
         return findings + grouped
 
@@ -682,6 +716,7 @@ class VersionCheck:
         summary = Finding(
             phase=c.phase, target=", ".join(dict.fromkeys(s.host for s in sightings.values())) or "-",
             title=f"{self.what} completed: {len(results)} product version(s) with known CVE(s)",
+            summary=True,
             confidence="inconclusive" if stale else "lead", evidence=evidence)
         return findings + [summary] + results
 

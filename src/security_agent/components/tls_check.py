@@ -25,6 +25,7 @@ tunnels, https, imaps, ... and the usual TLS port numbers) and the ports of
 
 from __future__ import annotations
 
+import re
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -54,6 +55,8 @@ MIN_RSA_BITS = 2048
 WEAK_SIGNATURES = ("md2", "md4", "md5", "sha1")
 SCAN_TIMEOUT_SECONDS = 600
 MAX_ITEMS = 20
+#: Titles of the issue findings this check produces (see ``port_issues``).
+TLS_TITLES = re.escape("TLS: ")
 
 
 @dataclass
@@ -312,6 +315,7 @@ class TlsCheck:
         )
         if not c.approval.request(request):
             c.logger.info("vulnscan: skipped the TLS check (not approved)")
+            c.mark_incomplete(TLS_TITLES, f"{self.what} not approved")
             return [Finding(phase=c.phase, target=", ".join(by_host),
                             title=f"{self.what} not run: not approved",
                             confidence="inconclusive", evidence={"ports": listing})]
@@ -325,13 +329,21 @@ class TlsCheck:
         for host, ports in by_host.items():
             addresses, new = c.pin_host(host)
             findings += new
-            if not addresses:
-                continue
             numbers = [p.port for p in ports]
+            if not addresses:
+                for n in numbers:
+                    c.mark_incomplete(TLS_TITLES, f"{self.what} not run: no address passed the scope check",
+                                      target=f"{host}:{n}")
+                continue
             for group in address_groups(addresses):
                 cmd = build_command(host, numbers, group, vs.tls_scripts, rate)
                 run = self._run(host, cmd)
                 runs.append(run["summary"])
+                error = run["summary"].get("error")
+                if error:
+                    for n in numbers:
+                        c.mark_incomplete(TLS_TITLES, f"{self.what} did not finish: {error}",
+                                          target=f"{host}:{n}")
                 for entry in run["ports"]:
                     if entry["host"] not in group:
                         c.logger.warning("vulnscan: nmap reported %s, which was not scanned; dropped",
@@ -352,6 +364,7 @@ class TlsCheck:
         summary = Finding(
             phase=c.phase, target=", ".join(by_host),
             title=f"{self.what} completed: {len(issues)} issue(s) on {len(checked)} TLS port(s)",
+            summary=True,
             confidence="inconclusive" if failed or not checked else "lead",
             evidence={"scripts": list(vs.tls_scripts), "ports_planned": listing, "ports": checked,
                       "runs": runs, "dropped_out_of_scope": dropped},

@@ -8,6 +8,7 @@ sends one probe through the scoped proxy.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import threading
 from datetime import datetime, timezone
@@ -326,7 +327,11 @@ def test_catch_all_site_does_not_invent_plugins(tmp_path, sites, templates):
 def test_request_cap_stops_the_site_check(tmp_path, sites, templates):
     wp = sites(WP_PAGES)
     cfg = _cfg(tmp_path, [wp.base], templates=templates, cms_max_requests=4)
-    _, findings = _run(cfg)
+    comp, findings = _run(cfg)
+    [entry] = comp.evidence.incomplete_checks
+    assert entry["reason"] == f"CMS check of {wp.base}: stopped early: request cap (4) reached"
+    assert re.match(entry["titles"], f"WordPress user listing open on {wp.base}")
+    assert not re.match(entry["titles"], f"WordPress user listing open on {wp.base}other/")
     site = by_title(findings, "WordPress site found")
     assert "(partial)" in site.title and site.confidence == "inconclusive"
     assert site.evidence["stopped"] == "request cap (4) reached"

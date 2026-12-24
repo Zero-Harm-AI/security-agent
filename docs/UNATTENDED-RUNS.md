@@ -123,15 +123,39 @@ report has a `comparison` section:
   "counts": {"new": 1, "still_present": 7, "fixed": 2, "not_rechecked": 3},
   "new": [{"fingerprint": "...", "phase": "discovery", "target": "...", "title": "...", "confidence": "lead"}],
   "fixed": [...],
-  "not_rechecked": [...]
+  "not_rechecked": [{"fingerprint": "...", "phase": "vulnscan", "target": "127.0.0.1",
+                     "title": "nuclei CVE-2026-109619 [critical]: ...", "confidence": "lead",
+                     "reason": "Known-vulnerability scan stopped early (request budget used or time window closed) after 6000 request(s)"}]
 }
 ```
 
-An earlier finding is `fixed` only when its phase produced findings in this
-run. If the phase produced nothing (a tool was missing, a step was not
-approved, the phase was not configured), the finding is listed under
-`not_rechecked`, because nobody looked again. On the first run there is
-nothing to compare with, and `comparison` says so.
+An earlier finding that this run did not find again is `fixed` only when the
+check that found it ran to the end. Otherwise it is listed under
+`not_rechecked`, with a `reason`, because nobody looked for it again:
+
+- its phase produced nothing this run (a tool was missing, a step was not
+  approved, the phase was not configured); or
+- the check that produces it stopped early or did not run: nuclei hit its
+  `max_requests` or `timeout_seconds`, the CMS check hit its request cap on
+  that site, ZAP, Schemathesis, garak or promptfoo stopped at their budget or
+  failed, the API checks ran out of requests, a step was not approved, or a
+  tool was missing. The report's `incomplete_checks` section lists each one
+  (phase, the titles it covers, target and reason).
+
+For example, a lab run whose nuclei scan stopped at 6,000 requests had found
+CVE-2026-109619 on PHP the time before. The PHP version had not changed, but
+nuclei never got to that template, so the CVE is `not_rechecked`, not
+`fixed`. Checks that did finish still report `fixed` as before.
+
+Run summaries are left out of the comparison. Each check writes one line
+about its own run, such as `Discovery scan completed: 4 open port(s)` or
+`Known-vulnerability scan completed: 3 known vulnerability finding(s)`. Those
+lines stay in the report (with `"summary": true`) but get no `status` and are
+never counted as new, still present or fixed: their counts change from run to
+run and say nothing about the target. In reports written before the flag
+existed, a title of the form `<check> completed: ...` marks a summary.
+
+On the first run there is nothing to compare with, and `comparison` says so.
 
 ## Exit codes
 

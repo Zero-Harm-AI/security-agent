@@ -41,6 +41,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import secrets
 import time
 from collections.abc import Iterator
@@ -315,16 +316,27 @@ class ApiAuthCheck:
         self.pinned, findings = self.c.pin_target(self.host)
         if self.pinned.addresses:
             self.client = ApiClient(self.c, self.api, self.pinned.addresses, self.limiter)
+        else:
+            self.mark_incomplete("not run: no address passed the scope check")
         return findings
+
+    def mark_incomplete(self, reason: str) -> None:
+        """Earlier API check findings of this API were not looked for again.
+
+        Covers every ``{api}: ...`` finding except the ZAP API scan's and
+        Schemathesis', which record their own.
+        """
+        self.c.mark_incomplete(re.escape(f"{self.api.name}: ") + "(?!ZAP API |Schemathesis)",
+                               f"{self.api.name}: API checks {reason}", target=self.host)
 
     @property
     def addresses(self) -> tuple[str, ...]:
         return self.pinned.addresses if self.pinned else ()
 
     def _finding(self, title: str, confidence: str = "lead", taxonomy: list[str] | None = None,
-                 **evidence: Any) -> Finding:
+                 summary: bool = False, **evidence: Any) -> Finding:
         return Finding(phase=self.c.phase, target=self.host, title=f"{self.api.name}: {title}",
-                       confidence=confidence,  # type: ignore[arg-type]
+                       confidence=confidence, summary=summary,  # type: ignore[arg-type]
                        evidence={"api": self.api.name, **evidence}, taxonomy=list(taxonomy or []))
 
     def _approve(self, description: str, *, high_impact: bool, step: str = "") -> bool:
@@ -336,7 +348,10 @@ class ApiAuthCheck:
             permitted=self.c.config.permissions.active_scanning,
             step=step,
         )
-        return self.c.approval.request(request)
+        if self.c.approval.request(request):
+            return True
+        self.mark_incomplete(f"step {step or description.split(':')[0]} not approved")
+        return False
 
     # --- Identities -----------------------------------------------------------
 
@@ -492,11 +507,14 @@ class ApiAuthCheck:
         assert self.client is not None  # noqa: S101
         issues = [f for f in results if f.confidence != "inconclusive"]
         complete = not self.stopped and not self.client.errors
+        if not complete:
+            self.mark_incomplete(f"stopped early: {self.stopped}" if self.stopped
+                                 else f"{self.client.errors} request(s) failed")
         self.c.logger.info("webapp: %s: %s: %d issue(s), %d request(s)", self.api.name, label,
                            len(issues), self.client.sent)
         return self._finding(
             f"{label} completed: {len(issues)} issue(s)" + ("" if complete else " (partial)"),
-            "lead" if complete else "inconclusive",
+            "lead" if complete else "inconclusive", summary=True,
             requests_sent=self.client.sent, request_errors=self.client.errors, stopped=self.stopped,
             pinned_addresses=list(self.addresses),
         )

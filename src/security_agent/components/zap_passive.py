@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import re
 import secrets
 import shutil
 import socket
@@ -375,6 +376,10 @@ class ZapPassiveCheck:
             if host not in hosts:
                 hosts.append(host)
         target = ", ".join(hosts)
+
+        def incomplete(reason: str) -> None:
+            c.mark_incomplete(re.escape("ZAP passive ["), "Passive web scan " + reason)
+
         request = ActionRequest(
             phase=c.phase, target=target,
             description=(
@@ -387,9 +392,11 @@ class ZapPassiveCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped the passive web scan of %s (not approved)", target)
+            incomplete("not approved")
             return []
         if shutil.which(scan.zap_command) is None:
             c.logger.warning("webapp: %s not found; recording inconclusive", scan.zap_command)
+            incomplete("not run: ZAP unavailable")
             return [Finding(
                 phase=c.phase, target=target,
                 title=f"Passive web scan not run: ZAP unavailable ({scan.zap_command})",
@@ -445,6 +452,7 @@ class ZapPassiveCheck:
                           "note": "ZAP should only analyze imported traffic. Check its version and add-ons."},
             ))
         if error is not None:
+            incomplete("did not finish: " + error)
             findings.append(Finding(
                 phase=c.phase, target=target,
                 title="Passive web scan did not finish: " + error,
@@ -453,6 +461,7 @@ class ZapPassiveCheck:
             ))
             return findings
         if crawl is None or not crawl.har_entries:
+            incomplete("recorded no responses")
             findings.append(Finding(
                 phase=c.phase, target=target,
                 title="Passive web scan: the crawl recorded no responses",
@@ -463,6 +472,14 @@ class ZapPassiveCheck:
 
         alert_results = alert_findings(c, alerts)
         complete = not (left or crawl.errors or crawl.window_closed or sink.attempts)
+        stops = [why for stopped, why in (
+            (crawl.budget_exhausted, f"the crawl reached its limit of {scan.max_requests} requests"),
+            (crawl.window_closed, "the time window closed"),
+            (left, f"ZAP left {left} record(s) unscanned"),
+            (crawl.errors, f"{crawl.errors} request(s) failed"),
+        ) if stopped]
+        if stops:
+            incomplete("stopped early: " + "; ".join(stops))
         evidence.update(alerts=len(alerts), alert_groups=len(alert_results), records_left_unscanned=left)
         c.logger.info("webapp: ZAP passive scan of %d response(s): %d alert(s) in %d group(s)",
                       crawl.pages, len(alerts), len(alert_results))
@@ -470,6 +487,7 @@ class ZapPassiveCheck:
             phase=c.phase, target=target,
             title=f"Passive web scan completed: {crawl.pages} response(s), {len(alert_results)} alert type(s)"
                   + ("" if complete else " (partial)"),
+            summary=True,
             confidence="lead" if complete else "inconclusive",
             evidence=evidence,
         ))

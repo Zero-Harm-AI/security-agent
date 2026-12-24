@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -341,9 +342,17 @@ def test_scan_always_needs_a_human_unless_pre_approved(tmp_path, target, nuclei)
 def test_scan_stops_at_the_budget(tmp_path, target, nuclei):
     nuclei.opts(repeat=5, hang=True)
     cfg = _cfg(tmp_path, nuclei, urls=[target.base + "/"], max_requests=2)
-    _, findings = _run(cfg)
+    comp, findings = _run(cfg)
+    # Earlier nuclei findings this run did not find again were not rechecked, not fixed.
+    [entry] = comp.evidence.incomplete_checks
+    assert entry["phase"] == "vulnscan" and entry["target"] == DOMAIN
+    assert entry["reason"] == ("Known-vulnerability scan stopped early (request budget used or time window "
+                               "closed) after 2 request(s)")
+    assert re.match(entry["titles"], "nuclei CVE-2026-109619 [critical]: PHP")
+    assert not re.match(entry["titles"], "PHP 8.2.15: 51 known CVE(s) for this version")
+    assert by_title(findings, "nuclei CVE-2021-41773").target == entry["target"]
     summary = by_title(findings, "Known-vulnerability scan completed")
-    assert summary.title.endswith("(partial)") and summary.confidence == "inconclusive"
+    assert summary.title.endswith("(partial)") and summary.confidence == "inconclusive" and summary.summary
     assert summary.evidence["stopped"] == "request budget used or time window closed"
     assert summary.evidence["requests_forwarded"] == 2
     assert len(target.requests) == 2
@@ -353,16 +362,19 @@ def test_scan_stops_at_the_timeout(tmp_path, target, nuclei):
     nuclei.opts(hang=True)
     # validate() needs at least 60; 0 makes the timeout immediate here.
     cfg = _cfg(tmp_path, nuclei, urls=[target.base + "/"], timeout_seconds=0)
-    _, findings = _run(cfg)
+    comp, findings = _run(cfg)
     summary = by_title(findings, "Known-vulnerability scan")
     assert summary.confidence == "inconclusive" and summary.evidence["stopped"] == "timeout"
+    assert "stopped early (timeout)" in comp.evidence.incomplete_checks[0]["reason"]
 
 
 def test_missing_nuclei_or_templates_is_inconclusive(tmp_path, target, nuclei):
     cfg = _cfg(tmp_path, nuclei, urls=[target.base + "/"])
     cfg.vuln_scan.nuclei_command = "no-such-nuclei"
-    _, findings = _run(cfg)
+    comp, findings = _run(cfg)
     assert [f.title for f in findings] == ["Known-vulnerability scan not run: nuclei unavailable (no-such-nuclei)"]
+    assert [e["reason"] for e in comp.evidence.incomplete_checks] == [
+        "Known-vulnerability scan not run: nuclei unavailable"]
 
     cfg = _cfg(tmp_path, nuclei, urls=[target.base + "/"], templates=str(tmp_path / "missing"))
     _, findings = _run(cfg)

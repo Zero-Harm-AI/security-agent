@@ -12,6 +12,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -389,11 +390,15 @@ def test_nothing_is_sent_without_approval(tmp_path, server):
 
 
 def test_request_budget_is_a_hard_cap(tmp_path, server):
-    _, findings = _run(tmp_path, server, max_requests=6)
+    comp, findings = _run(tmp_path, server, max_requests=6)
     assert len(server.requests) == 6
     summary = by_title(findings, "API access checks completed")
-    assert summary.confidence == "inconclusive" and "(partial)" in summary.title
+    assert summary.confidence == "inconclusive" and "(partial)" in summary.title and summary.summary
     assert "budget" in summary.evidence["stopped"]
+    entries = [e for e in comp.evidence.incomplete_checks if "API checks stopped early" in e["reason"]]
+    assert entries and re.match(entries[0]["titles"], "lab-api: BOLA: bob can read alice's object")
+    assert not re.match(entries[0]["titles"], "lab-api: ZAP API [High] SQL Injection: 1 URL(s)")
+    assert not re.match(entries[0]["titles"], "lab-api: Schemathesis: GET /x failed 1 check(s)")
 
 
 def test_out_of_scope_api_aborts(tmp_path, server):

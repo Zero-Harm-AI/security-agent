@@ -417,6 +417,13 @@ class CmsCheck:
         self.vs = vs
         self.targets = targets
 
+    def _incomplete(self, target: ScanTarget, reason: str, cms: str | None = None) -> None:
+        """Earlier findings of this site's CMS check were not looked for again."""
+        labels = [CMS_LABELS[cms]] if cms else list(CMS_LABELS.values())
+        names = "|".join(re.escape(lab) for lab in labels)
+        titles = f"(?:{names}) .*" + re.escape(f" on {target.url}") + "$"
+        self.c.mark_incomplete(titles, f"{self.what} of {target.url}: {reason}", target=target.host)
+
     # --- Requests ---------------------------------------------------------------------
 
     def _get(self, site: Site, path: str) -> Response | None:
@@ -472,6 +479,8 @@ class CmsCheck:
         )
         if not c.approval.request(detect_req):
             c.logger.info("vulnscan: skipped the CMS check (not approved)")
+            for t in self.targets:
+                self._incomplete(t, "not approved")
             return []
         findings: list[Finding] = []
         sites: list[Site] = []
@@ -480,10 +489,13 @@ class CmsCheck:
             addresses, new = c.pin_host(t.host)
             findings += new
             if not addresses:
+                self._incomplete(t, "no address passed the scope check")
                 continue
             e = t.endpoint
             client = PinnedClient(Endpoint(e.scheme, e.host, e.port, "/"), addresses, c._limiter, timeout=20)
             page, path, sent = self._start_page(client, t)
+            if page is None:
+                self._incomplete(t, "the start page could not be read")
             if page is None or page.status >= 400:
                 no_cms.append(t.url)
                 continue
@@ -519,6 +531,8 @@ class CmsCheck:
         )
         if not c.approval.request(check_req):
             c.logger.info("vulnscan: skipped the CMS checks of %s (not approved)", ", ".join(cms_hosts))
+            for site in sites:
+                self._incomplete(site.target, "not approved", site.cms)
             return findings
         for site in sites:
             findings += self._check_site(site)
@@ -545,6 +559,7 @@ class CmsCheck:
             out += self._users(site)
         except _Budget:
             self.c.logger.warning("vulnscan: CMS check of %s stopped: %s", site.target.url, site.partial)
+            self._incomplete(site.target, f"stopped early: {site.partial}", site.cms)
         return self._site_findings(site) + out
 
     def _core_version(self, site: Site, html: str) -> None:

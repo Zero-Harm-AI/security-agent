@@ -14,6 +14,7 @@ from security_agent.components.base import Finding
 from security_agent.evidence import EvidenceStore
 from security_agent.report_diff import (
     fingerprint,
+    is_summary,
     latest_report,
     new_at_or_above,
     normalize_title,
@@ -203,3 +204,106 @@ def test_cli_fail_on_new_exit_code(tmp_path, monkeypatch, capsys):
     assert "1 new finding(s) at confirmed or above" in capsys.readouterr().err
     # Without --fail-on-new the exit code does not change.
     assert main(["--config", cfg, "--baseline", str(empty)]) == 0
+
+
+# --- Checks that stopped early -----------------------------------------------------
+
+CVE = "nuclei CVE-2026-109619 [critical]: PHP 8.2 < 8.2.35 - Use-After-Free Remote Code Execution"
+APACHE = "nuclei CVE-2021-42013 [critical]: Apache 2.4.49/2.4.50 - Path Traversal and Remote Code Execution"
+
+
+def _lab_baseline(tmp_path):
+    """An earlier run where nuclei found two CVEs and the version check one product."""
+    _report(_store(tmp_path,
+                   Finding("vulnscan", "127.0.0.1", APACHE),
+                   Finding("vulnscan", "127.0.0.1", CVE),
+                   Finding("vulnscan", "127.0.0.1", "PHP 8.2.15: 51 known CVE(s) for this version"),
+                   Finding("vulnscan", "127.0.0.1", "Werkzeug 2.2.3: 7 known CVE(s) for this version")))
+
+
+def test_finding_missed_by_a_scan_that_stopped_early_is_not_rechecked(tmp_path):
+    _lab_baseline(tmp_path)
+    store = _store(tmp_path,
+                   Finding("vulnscan", "127.0.0.1", APACHE),
+                   Finding("vulnscan", "127.0.0.1", "PHP 8.2.15: 51 known CVE(s) for this version"))
+    reason = "Known-vulnerability scan stopped early (request budget used or time window closed)"
+    store.mark_incomplete("vulnscan", re.escape("nuclei "), reason, target="127.0.0.1")
+    report = _report(store)
+    cmp_ = report["comparison"]
+    # The CVE nuclei did not reach is not called fixed; the version check finished, so Werkzeug is.
+    assert [(r["title"], r["reason"]) for r in cmp_["not_rechecked"]] == [(CVE, reason)]
+    assert [r["title"] for r in cmp_["fixed"]] == ["Werkzeug 2.2.3: 7 known CVE(s) for this version"]
+    assert cmp_["counts"] == {"new": 0, "still_present": 2, "fixed": 1, "not_rechecked": 1}
+    assert report["incomplete_checks"] == [{"phase": "vulnscan", "titles": re.escape("nuclei "),
+                                            "reason": reason, "target": "127.0.0.1"}]
+
+
+def test_finished_scan_still_reports_fixed(tmp_path):
+    _lab_baseline(tmp_path)
+    report = _report(_store(tmp_path, Finding("vulnscan", "127.0.0.1", APACHE)))
+    assert report["incomplete_checks"] == []
+    assert {r["title"] for r in report["comparison"]["fixed"]} >= {CVE}
+
+
+@pytest.mark.parametrize(("phase", "titles", "target", "rechecked"), [
+    ("webapp", re.escape("nuclei "), None, True),              # another phase
+    ("vulnscan", re.escape("nuclei "), "10.0.5.10", True),     # another target
+    ("vulnscan", re.escape("TLS: "), None, True),               # another check
+    ("vulnscan", re.escape("nuclei "), None, False),            # any target
+])
+def test_incomplete_check_only_covers_its_own_findings(tmp_path, phase, titles, target, rechecked):
+    _lab_baseline(tmp_path)
+    store = _store(tmp_path, Finding("vulnscan", "127.0.0.1", APACHE))
+    store.mark_incomplete(phase, titles, "stopped", target=target)
+    cmp_ = _report(store)["comparison"]
+    assert (CVE in [r["title"] for r in cmp_["fixed"]]) is rechecked
+    assert (CVE in [r["title"] for r in cmp_["not_rechecked"]]) is not rechecked
+
+
+def test_phase_without_findings_gives_a_reason(tmp_path):
+    _lab_baseline(tmp_path)
+    cmp_ = _report(_store(tmp_path, Finding("discovery", T, "x")))["comparison"]
+    assert {r["reason"] for r in cmp_["not_rechecked"]} == {"the vulnscan phase produced no findings"}
+
+
+def test_bad_title_pattern_fails_when_marked(tmp_path):
+    with pytest.raises(re.error):
+        _store(tmp_path).mark_incomplete("vulnscan", "nuclei (", "x")
+
+
+# --- Run summaries ------------------------------------------------------------------
+
+
+def test_run_summaries_are_reported_but_not_compared(tmp_path):
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    # A report written before the summary flag: its summary is recognized by its title.
+    (ev / "report-20261223T212517Z.json").write_text(json.dumps({"findings": {"inconclusive": [
+        {"phase": "vulnscan", "target": "127.0.0.1",
+         "title": "Known-vulnerability scan completed: 2 known vulnerability finding(s) (partial)"}],
+        "lead": [{"phase": "vulnscan", "target": "127.0.0.1", "title": APACHE}]}}))
+    summary = Finding("vulnscan", "127.0.0.1", "Known-vulnerability scan completed: 3 known vulnerability "
+                      "finding(s)", summary=True)
+    report = _report(_store(tmp_path, summary, Finding("vulnscan", "127.0.0.1", APACHE),
+                            Finding("vulnscan", "127.0.0.1", CVE)))
+    cmp_ = report["comparison"]
+    assert cmp_["counts"] == {"new": 1, "still_present": 1, "fixed": 0, "not_rechecked": 0}
+    assert [r["title"] for r in cmp_["new"]] == [CVE]
+    [kept] = [r for g in report["findings"].values() for r in g if r["summary"]]
+    assert kept["title"] == summary.title and "status" not in kept and kept["fingerprint"]
+
+
+def test_phase_with_only_a_summary_was_rechecked(tmp_path):
+    _report(_store(tmp_path, Finding("discovery", T, "Discovery scan completed: 1 open port(s)", summary=True),
+                   Finding("discovery", T, "Open port 10.0.5.10:23/tcp (telnet)")))
+    cmp_ = _report(_store(tmp_path, Finding("discovery", T, "Discovery scan completed: 0 open port(s)",
+                                            summary=True)))["comparison"]
+    assert [r["title"] for r in cmp_["fixed"]] == ["Open port 10.0.5.10:23/tcp (telnet)"]
+    assert cmp_["counts"] == {"new": 0, "still_present": 0, "fixed": 1, "not_rechecked": 0}
+
+
+def test_flag_wins_over_the_title_rule():
+    assert is_summary({"title": "Discovery scan completed: 4 open port(s)"})
+    assert not is_summary({"title": "Discovery scan completed: 4 open port(s)", "summary": False})
+    assert is_summary({"title": "anything", "summary": True})
+    assert not is_summary({"title": "Open port 10.0.5.10:22/tcp (ssh)"})

@@ -646,6 +646,7 @@ class MCPScanCheck:
             phase=c.phase, target=host,
             title=f"MCP metadata scan of {server.name} completed: "
                   f"{len(flagged)} of {len(results)} item(s) flagged",
+            summary=True,
             confidence="lead" if proc.returncode == 0 else "inconclusive",
             evidence=base_evidence,
         ))

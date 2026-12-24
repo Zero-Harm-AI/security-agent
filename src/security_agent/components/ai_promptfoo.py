@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socketserver
 import subprocess
@@ -428,8 +429,15 @@ class PromptfooCheck:
         self.budget = budget
         self.forwarded = 0
 
+    def _incomplete(self, host: str, endpoint: LLMEndpoint, why: str) -> None:
+        """Earlier per-plugin findings for ``endpoint`` were not looked for again."""
+        titles = re.escape("promptfoo ") + "(?!red team ).* on " + re.escape(f"{endpoint.name}: ")
+        self.c.mark_incomplete(titles,
+                               f"promptfoo red team on {endpoint.name} {why}", target=host)
+
     def _inconclusive(self, host: str, endpoint: LLMEndpoint, why: str,
                       evidence: dict[str, Any] | None = None) -> Finding:
+        self._incomplete(host, endpoint, why)
         return Finding(
             phase=self.c.phase, target=host,
             title=f"promptfoo red team on {endpoint.name} {why}",
@@ -444,6 +452,7 @@ class PromptfooCheck:
         c.scope.require(host)  # Fail closed: ScopeError aborts the run.
         pinned, findings = c.pin_target(host)
         if not pinned.addresses:
+            self._incomplete(host, endpoint, "not run: no address passed the scope check")
             return findings
         budget = endpoint.max_requests if self.budget is None else self.budget
         request = ActionRequest(
@@ -464,6 +473,7 @@ class PromptfooCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped promptfoo on %s (not approved)", endpoint.name)
+            self._incomplete(host, endpoint, "not approved")
             return findings
 
         executable = shutil.which("promptfoo")
@@ -568,11 +578,16 @@ class PromptfooCheck:
         # promptfoo retries a failed request (the relay answers 502), so an upstream
         # error only makes the run partial if a test ended without a graded reply.
         complete = not relay.refused and totals["error"] == 0
+        if not complete:
+            self._incomplete(host, endpoint, "stopped early: " + (
+                f"the relay refused {relay.refused} request(s) (budget or time window)" if relay.refused
+                else f"{totals['error']} test(s) ended without a graded reply"))
         graded = totals["pass"] + totals["fail"]
         findings.append(Finding(
             phase=c.phase, target=host,
             title=f"promptfoo red team on {endpoint.name} completed: {totals['fail']} of {graded} "
                   "test(s) failed" + ("" if complete else " (partial run)"),
+            summary=True,
             confidence="lead" if complete else "inconclusive",
             evidence=evidence,
         ))

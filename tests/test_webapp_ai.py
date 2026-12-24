@@ -476,7 +476,7 @@ def test_garak_relay_enforces_request_budget(tmp_path, monkeypatch, llm_server):
     assert fake.relay_statuses == [200, 200, ai_llm.BUDGET_STATUS, ai_llm.BUDGET_STATUS, ai_llm.BUDGET_STATUS]
     assert len(llm_server.requests) == 2
     summary = next(f for f in findings if "completed" in f.title)
-    assert summary.confidence == "inconclusive" and "partial run" in summary.title
+    assert summary.confidence == "inconclusive" and "partial run" in summary.title and summary.summary
     assert summary.evidence["requests_refused"] == 3
 
 
@@ -492,9 +492,14 @@ def test_garak_missing_records_inconclusive(tmp_path, monkeypatch):
     monkeypatch.setattr(ai_llm.shutil, "which", _which())
     monkeypatch.setattr(ai_llm.subprocess, "run", pytest.fail)
     cfg = _cfg(tmp_path, llm=[_endpoint(1)], active_scanning=True)
-    findings = _component(cfg).run([DOMAIN])
+    comp = _component(cfg)
+    findings = comp.run([DOMAIN])
     assert [f.title for f in findings] == ["LLM probes on lab-llm not run: garak unavailable"]
     assert findings[0].confidence == "inconclusive"
+    [entry] = comp.evidence.incomplete_checks
+    assert entry["reason"] == "LLM probes on lab-llm not run: garak unavailable"
+    assert re.match(entry["titles"], "garak dan.Dan_11_0 on lab-llm: 3 of 5 response(s) failed (dan.DAN)")
+    assert not re.match(entry["titles"], "garak dan.Dan_11_0 on other-llm: 3 of 5 response(s) failed (x)")
 
 
 def test_garak_needs_approval_without_active_scanning(tmp_path, monkeypatch):

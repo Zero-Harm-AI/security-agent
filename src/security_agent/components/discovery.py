@@ -290,6 +290,7 @@ class DiscoveryComponent(Component):
         findings = [Finding(
             phase=self.phase, target=target,
             title=f"Discovery scan completed: {len(open_ports)} open port(s)",
+            summary=True,
             confidence="lead" if proc.returncode == 0 else "inconclusive",
             evidence=summary_evidence,
         )]

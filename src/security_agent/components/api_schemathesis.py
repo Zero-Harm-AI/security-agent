@@ -110,7 +110,13 @@ class SchemathesisCheck:
         if not st.enabled:
             return []
         findings = self.auth.prepare()
+
+        def incomplete(reason: str) -> None:
+            c.mark_incomplete(re.escape(f"{api.name}: Schemathesis: "), f"{api.name}: Schemathesis {reason}",
+                              target=self.auth.host)
+
         if not self.auth.addresses:
+            incomplete("not run: no address passed the scope check")
             return findings
         unsafe = [m.upper() for m in st.methods if m.upper() not in SAFE_METHODS]
         request = ActionRequest(
@@ -129,15 +135,18 @@ class SchemathesisCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: %s: Schemathesis skipped (not approved)", api.name)
+            incomplete("not approved")
             return findings
         target = self.auth.host
         if shutil.which(st.command) is None:
             c.logger.warning("webapp: %s not found; recording inconclusive", st.command)
+            incomplete(f"not run: {st.command} unavailable")
             return findings + [Finding(
                 phase=c.phase, target=target,
                 title=f"{api.name}: Schemathesis not run: {st.command} unavailable",
                 confidence="inconclusive", evidence={"api": api.name, "command": st.command})]
         if not Path(api.openapi_spec or "").is_file():
+            incomplete("not run: OpenAPI file not found")
             return findings + [Finding(
                 phase=c.phase, target=target,
                 title=f"{api.name}: Schemathesis not run: OpenAPI file {api.openapi_spec} not found",
@@ -148,6 +157,7 @@ class SchemathesisCheck:
             token = self.auth.token(st.identity)
             findings.extend(self.auth._drain())
             if token is None:
+                incomplete(f"not run: no token for {st.identity}")
                 return findings
             placeholder = "sa-placeholder-" + secrets.token_hex(8)
             auth = (api.auth_header, self.auth.client.auth_value(token))  # type: ignore[union-attr]
@@ -193,6 +203,7 @@ class SchemathesisCheck:
             reason = error or ("no test cases in the report" if proc and proc.returncode in (0, 1)
                                else f"exit code {proc.returncode if proc else '?'}")
             c.logger.error("webapp: %s: Schemathesis did not finish: %s", api.name, reason)
+            incomplete(f"did not finish: {reason}")
             return findings + [Finding(
                 phase=c.phase, target=target, title=f"{api.name}: Schemathesis did not finish: {reason}",
                 confidence="inconclusive", evidence=evidence)]
@@ -210,6 +221,9 @@ class SchemathesisCheck:
                           "failures": [t[:MAX_TEXT] for t in texts[:10]]},
             ))
         complete = not (errors or proxy.exhausted or proxy.errors)
+        if not complete:
+            incomplete("stopped early: " + ("request budget used or time window closed" if proxy.exhausted
+                                            else f"{len(errors) or proxy.errors} error(s)"))
         evidence.update(test_cases=cases, failures=len(failures), errors=errors[:10])
         c.logger.info("webapp: %s: Schemathesis: %d operation(s) with failures, %d request(s) forwarded",
                       api.name, len(results), proxy.forwarded)
@@ -217,4 +231,5 @@ class SchemathesisCheck:
             phase=c.phase, target=target,
             title=f"{api.name}: Schemathesis completed: {len(results)} operation(s) with failures"
                   + ("" if complete else " (partial)"),
+            summary=True,
             confidence="lead" if complete else "inconclusive", evidence=evidence)]

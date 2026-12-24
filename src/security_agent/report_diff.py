@@ -11,10 +11,21 @@ title ("3 of 12 response(s) failed" and "5 URL(s)" become "# of # response(s)
 failed" and "# URL(s)"). Port numbers, rule IDs and names are kept, so two
 different open ports stay two findings.
 
-An earlier finding is only called ``fixed`` when its phase produced findings in
-this run. If the phase produced nothing (a tool was missing, the step was not
-approved, the phase was not configured), the finding is listed under
-``not_rechecked`` instead, because nobody looked again.
+Run summaries (``Finding.summary``, such as "Discovery scan completed: 4 open
+port(s)") are left out of the comparison: they are kept in the report but get
+no status and are never new, still present or fixed. Reports written before
+that flag existed are read with a title rule instead (``<check> completed:``).
+
+An earlier finding is only called ``fixed`` when the check that found it ran
+to the end this time. It is listed under ``not_rechecked`` instead when:
+
+- its phase produced nothing in this run (a tool was missing, the step was not
+  approved, the phase was not configured); or
+- the check that produces it stopped early or did not run (for example nuclei
+  hit its request limit, or garak was not installed). Components report this
+  with ``Component.mark_incomplete``: a regular expression matched against the
+  titles of the findings the check produces, optionally one target, and a
+  reason. The reason is copied onto each such finding in ``not_rechecked``.
 
 Each run writes its report to a new file named for the UTC time it was
 written, ``report-<YYYYMMDDTHHMMSSZ>.json`` (``report-20261218T170930Z.json``),
@@ -128,27 +139,66 @@ def load_baseline(path: Path) -> tuple[list[dict[str, Any]] | None, str | None]:
     return records, None
 
 
+#: Run-summary titles in reports written before findings had a ``summary``
+#: flag: every one says "<check> completed: <counts>".
+_LEGACY_SUMMARY = re.compile(r".* completed: ")
+
+
+def is_summary(record: dict[str, Any]) -> bool:
+    """Whether ``record`` is a check's run summary rather than a finding about the target."""
+    if "summary" in record:
+        return bool(record["summary"])
+    return bool(_LEGACY_SUMMARY.match(str(record.get("title", ""))))
+
+
+def incomplete_reason(record: dict[str, Any], incomplete: Iterable[dict[str, Any]]) -> str | None:
+    """Why the check that produces ``record`` did not look again, if it did not.
+
+    ``incomplete`` holds entries from ``EvidenceStore.mark_incomplete``: phase,
+    ``titles`` (a regular expression matched at the start of the title),
+    optional ``target`` and ``reason``.
+    """
+    title = str(record.get("title", ""))
+    for entry in incomplete:
+        if entry.get("phase") != record.get("phase"):
+            continue
+        if entry.get("target") is not None and entry["target"] != record.get("target"):
+            continue
+        if re.match(entry.get("titles") or "", title):
+            return str(entry.get("reason") or "the check did not finish")
+    return None
+
+
 def compare(
     current: Iterable[dict[str, Any]],
     baseline: list[dict[str, Any]] | None,
     *,
     baseline_path: Path | None,
     problem: str | None = None,
+    incomplete: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """Mark each current record's ``status`` and return the comparison section.
 
     Records must already carry a ``fingerprint``. With no baseline, records
-    get no ``status`` and the section says why.
+    get no ``status`` and the section says why. ``incomplete`` lists the checks
+    of this run that stopped early or did not run (see ``incomplete_reason``);
+    earlier findings they would have produced are ``not_rechecked``, not
+    ``fixed``. Run summaries, in this run and the baseline, are not compared.
     """
+    incomplete = list(incomplete)
     current = list(current)
+    # Run summaries stay in the report but are not compared (see is_summary)
+    # and get no status. They still count for "did this phase produce
+    # anything" below.
+    phases_now = {r.get("phase") for r in current}
+    current = [r for r in current if not is_summary(r)]
     section: dict[str, Any] = {"baseline": str(baseline_path) if baseline_path else None}
     if baseline is None:
         section["compared"] = False
         section["reason"] = problem or "no earlier report"
         return section
-    before = {r["fingerprint"]: r for r in baseline}
+    before = {r["fingerprint"]: r for r in baseline if not is_summary(r)}
     now = {r["fingerprint"] for r in current}
-    phases_now = {r.get("phase") for r in current}
     new, still = [], 0
     for r in current:
         if r["fingerprint"] in before:
@@ -161,7 +211,14 @@ def compare(
     for fp, r in before.items():
         if fp in now:
             continue
-        (fixed if r.get("phase") in phases_now else not_rechecked).append(_ref(r))
+        if r.get("phase") not in phases_now:
+            not_rechecked.append({**_ref(r), "reason": f"the {r.get('phase')} phase produced no findings"})
+            continue
+        reason = incomplete_reason(r, incomplete)
+        if reason is None:
+            fixed.append(_ref(r))
+        else:
+            not_rechecked.append({**_ref(r), "reason": reason})
     section.update({
         "compared": True,
         "counts": {"new": len(new), "still_present": still, "fixed": len(fixed),

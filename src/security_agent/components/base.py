@@ -26,6 +26,11 @@ class Finding:
     #: Optional AI risk taxonomy IDs, e.g. ``["OWASP-LLM01", "ASI01", "AML.T0051"]``.
     #: Spellings are normalized and unknown IDs are kept; see ``security_agent.taxonomy``.
     taxonomy: list[str] = field(default_factory=list)
+    #: True for a check's run summary ("Discovery scan completed: 4 open
+    #: port(s)"). It is kept in the report but left out of the comparison with
+    #: an earlier report: its title changes with the counts and tells nothing
+    #: about the target being fixed or newly vulnerable.
+    summary: bool = False
 
     def __post_init__(self) -> None:
         if self.confidence not in get_args(Confidence):
@@ -66,6 +71,16 @@ class Component(ABC):
     def run(self, targets: list[str]) -> list[Finding]:
         """Execute this phase against in-scope targets and return findings."""
         raise NotImplementedError
+
+    def mark_incomplete(self, titles: str, reason: str, *, target: str | None = None) -> None:
+        """Record that a check of this phase stopped early or did not run.
+
+        Earlier findings whose title matches ``titles`` (a regular expression
+        matched at the start, usually ``re.escape`` of a prefix) are then
+        reported as ``not_rechecked`` rather than ``fixed`` if this run did not
+        find them again. See ``EvidenceStore.mark_incomplete``.
+        """
+        self.evidence.mark_incomplete(self.phase, titles, reason, target=target)
 
     def pin_target(self, target: str) -> tuple[PinnedTarget, list[Finding]]:
         """Resolve a target once and return what may be scanned, plus findings.

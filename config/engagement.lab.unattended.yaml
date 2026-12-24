@@ -180,8 +180,13 @@ vuln_scan:
   tags: [cve]
   severities: [critical, high]   # about 2,300 requests per service: some 8 minutes at 5/s
   methods: [GET, HEAD]
-  max_requests: 6000
-  timeout_seconds: 2400
+  # Four web services in the lab (8081, 8082, Juice Shop, VAmPI) need about
+  # 9,000 forwarded requests. At 5/s, with the requests the proxy refuses
+  # (POSTs) also paced, that takes about 55 minutes, so the timeout leaves room
+  # for all 10,000. If either limit stops nuclei, the run is marked partial and
+  # CVEs it did not reach are "not_rechecked", never "fixed".
+  max_requests: 10000
+  timeout_seconds: 3600
   # Version check: product versions from nmap and Server / X-Powered-By headers
   # against NVD's CVE data. Download it first:
   #   .venv/bin/security-agent --update-cve-data lab/cve-data
