@@ -1166,23 +1166,26 @@ class CmsCheck:
             c.logger.info("vulnscan: no nuclei templates for the CMS add-ons found")
             return []
         # nuclei stops with "no templates provided" when -s / -etags leave none, so filter here.
+        severities = list(vs.cms_severities or vs.severities)
+        key = "cms_severities" if vs.cms_severities else "severities"
         skipped: dict[str, str] = {}
         for rel in list(chosen):
             severity, tags = template_meta(templates / rel)
             excluded = sorted(tags & set(vs.exclude_tags))
-            if severity not in vs.severities or excluded:
+            if severity not in severities or excluded:
                 skipped[rel] = f"tag {excluded[0]}" if excluded else severity
                 del chosen[rel]
         if not chosen:
             c.logger.info("vulnscan: the %d nuclei template(s) for the CMS add-ons found are all outside "
-                          "vuln_scan.severities / exclude_tags; CMS scan not run", len(skipped))
+                          "vuln_scan.%s / exclude_tags; CMS scan not run", len(skipped), key)
             return [Finding(
                 phase=c.phase, target=", ".join(dict.fromkeys(t.host for t in targets)),
                 title=f"CMS scan not run: the {len(skipped)} nuclei template(s) for the add-ons found are "
-                      f"outside severities {', '.join(vs.severities)} or excluded by tag",
+                      f"outside severities {', '.join(severities)} or excluded by tag",
                 confidence="inconclusive",
                 evidence={"skipped_templates": dict(list(skipped.items())[:50]),
-                          "note": "Add their severities to vuln_scan.severities to run them."})]
+                          "note": "To run them, add their severities to vuln_scan.cms_severities "
+                                  "(templates excluded by tag stay excluded)."})]
         targets = [t for t, rels in per_site if rels & set(chosen)]
         with tempfile.TemporaryDirectory(prefix="security-agent-cms-templates-") as tmp:
             folder = Path(tmp) / "templates"
@@ -1192,7 +1195,7 @@ class CmsCheck:
                 shutil.copyfile(templates / rel, dest)
             description = (
                 f"CMS scan: nuclei runs {len(chosen)} local template(s) written for the plugins, modules "
-                f"and themes found (severity {', '.join(vs.severities)}; excluding "
+                f"and themes found (severity {', '.join(severities)}; excluding "
                 f"{', '.join(vs.exclude_tags) or 'nothing'}) against {len(targets)} CMS site(s): "
                 f"{', '.join(t.url for t in targets)}. Methods "
                 f"{', '.join(m.upper() for m in vs.methods)}, at "
@@ -1200,7 +1203,7 @@ class CmsCheck:
                 "addresses. Templates send real exploit probes.")
             plan = NucleiPlan(
                 what="CMS scan", step="nuclei_cms_scan", description=description, templates=folder,
-                tags=[], route_label="cms", shown_templates=str(templates),
+                tags=[], route_label="cms", shown_templates=str(templates), severities=severities,
                 evidence={"templates_run": {rel: who for rel, who in list(chosen.items())[:50]},
                           "templates_count": len(chosen),
                           "skipped_templates": dict(list(skipped.items())[:50])})

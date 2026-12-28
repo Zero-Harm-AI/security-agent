@@ -186,10 +186,25 @@ def test_yaml_loads_nested_entries(tmp_path):
         EngagementConfig.load(path)
 
 
-def test_example_configs_still_load():
-    for name in ("engagement.example.yaml", "engagement.lab.yaml"):
-        cfg = EngagementConfig.load(f"config/{name}")
-        assert cfg.leaked_credentials.enabled is False
+def test_example_config_leaves_it_off():
+    assert EngagementConfig.load("config/engagement.example.yaml").leaked_credentials.enabled is False
+
+
+@pytest.mark.parametrize("name", ["engagement.lab.yaml", "engagement.lab.unattended.yaml"])
+def test_lab_configs_check_only_the_vampi_passwords(name, tmp_path):
+    """The lab checks the VAmPI test passwords (hash prefixes only) and sends no email address."""
+    cfg = EngagementConfig.load(f"config/{name}")
+    cfg.reporting["evidence_dir"] = str(tmp_path / "evidence")
+    lc = cfg.leaked_credentials
+    assert cfg.validate() == []
+    assert lc.enabled and lc.sources == ["pwned_passwords"] and lc.check_api_identity_passwords
+    assert lc.emails == []
+    component = SurfaceComponent(*make_deps(cfg), leak_fetch=FakeHIBP(leaked=["pass1"]), sleep=lambda _s: None,
+                                 environ={"VAMPI_NAME1_PASSWORD": "pass1", "VAMPI_NAME2_PASSWORD": "pass2",
+                                          "VAMPI_ADMIN_PASSWORD": "pass1"})
+    titles = [f.title for f in component.run([])]
+    assert f"{PASSWORD_PREFIX}apis[vampi].identities[name1]" in titles
+    assert f"{PASSWORD_PREFIX}apis[vampi].identities[admin]" in titles
 
 
 # --- Pwned Passwords ---------------------------------------------------------------

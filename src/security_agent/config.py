@@ -898,6 +898,10 @@ class VulnScan:
     #: Run the nuclei templates written for the plugins, modules and themes that
     #: were found (high impact, step ``nuclei_cms_scan``). Needs ``templates``.
     cms_nuclei: bool = True
+    #: Severities of the add-on templates the CMS scan runs. Empty: the same as
+    #: ``severities``. Kept apart so the few templates written for the add-ons
+    #: found (often low or medium) can run without widening the CVE scan.
+    cms_severities: list[str] = field(default_factory=list)
     #: Cap on the CMS check's own requests per site (nuclei has ``max_requests``).
     cms_max_requests: int = 400
     #: Folder written by ``security-agent --update-cms-data DIR``: latest releases of
@@ -1533,9 +1537,10 @@ def vuln_scan_problems(vs: VulnScan, permissions: Permissions) -> list[str]:
                 )
     if not vs.severities:
         problems.append(f"{where}.severities must list at least one severity.")
-    for sev in vs.severities:
-        if sev not in NUCLEI_SEVERITIES:
-            problems.append(f"{where}.severities: {sev!r} is not one of {', '.join(NUCLEI_SEVERITIES)}.")
+    for key, sevs in (("severities", vs.severities), ("cms_severities", vs.cms_severities)):
+        for sev in sevs:
+            if sev not in NUCLEI_SEVERITIES:
+                problems.append(f"{where}.{key}: {sev!r} is not one of {', '.join(NUCLEI_SEVERITIES)}.")
     if not vs.methods:
         problems.append(f"{where}.methods must list at least one method.")
     problems.extend(_method_problems(f"{where}.methods", vs.methods, permissions))

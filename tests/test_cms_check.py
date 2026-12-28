@@ -480,6 +480,29 @@ def test_cms_scan_is_skipped_when_no_template_has_a_wanted_severity(tmp_path, si
     assert not nuclei.log.exists()
 
 
+def test_cms_severities_widen_only_the_cms_scan(tmp_path, sites, templates, nuclei):
+    # Lab run 2026-12-28: the add-on templates found were low, the CVE scan stays critical/high.
+    wp = sites(WP_PAGES)
+    cfg = _cfg(tmp_path, [wp.base], nuclei=nuclei, templates=templates, cms_probe_plugins=False,
+               severities=["critical", "high"], cms_severities=["critical", "high", "medium", "low"])
+    _, findings = _run(cfg)
+    call = json.loads(nuclei.log.read_text())
+    assert sorted(call["templates"]) == ["http/cves/2023/CVE-2023-6449.yaml",
+                                         "http/misconfiguration/wp-contact-form-7-fpd.yaml"]
+    argv = call["argv"]
+    assert argv[argv.index("-s") + 1] == "critical,high,medium,low"
+    summary = by_title(findings, "CMS scan completed")
+    assert summary.evidence["severities"] == ["critical", "high", "medium", "low"]
+    assert summary.evidence["skipped_templates"] == {}
+    assert cfg.vuln_scan.severities == ["critical", "high"]
+
+
+def test_cms_severities_must_be_nuclei_severities():
+    problems = vuln_scan_problems(VulnScan(enabled=True, nuclei=False, cms_check=True, templates="t",
+                                           cms_severities=["low", "trivial"]), Permissions())
+    assert any("cms_severities: 'trivial' is not one of" in p for p in problems)
+
+
 def test_users_with_plain_permalinks(tmp_path, sites):
     # Plain permalinks (the default after install): no /wp-json/, no author redirects.
     pages = {k: v for k, v in WP_PAGES.items() if not k.startswith(("/wp-json", "/?author"))}

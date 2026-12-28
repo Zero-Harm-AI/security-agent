@@ -98,6 +98,11 @@ def test_lab_config_is_valid_and_loopback_only():
     for api in cfg.apis:
         assert api.schemathesis.methods == ["GET"] and api.zap_api_scan.methods == ["GET"]
         assert all(i.password_env and not i.token_env for i in api.identities)  # nothing secret in the file
+    # The CVE scan stays critical/high; the few add-on templates of the CMS scan also run medium
+    # and low (GET-only path disclosures), and intrusive ones stay excluded.
+    assert cfg.vuln_scan.severities == ["critical", "high"]
+    assert cfg.vuln_scan.cms_severities == ["critical", "high", "medium", "low"]
+    assert "intrusive" in cfg.vuln_scan.exclude_tags and cfg.vuln_scan.methods == ["GET", "HEAD"]
 
 
 def test_lab_unattended_config_matches_lab_and_pre_approves_without_a_terminal():
@@ -113,8 +118,8 @@ def test_lab_unattended_config_matches_lab_and_pre_approves_without_a_terminal()
     assert cfg.validate() == []
     # Same lab: scope, targets and checks are unchanged; only the approval settings differ.
     assert cfg.scope == lab.scope
-    assert (cfg.webapp, cfg.apis, cfg.ai_surfaces, cfg.vuln_scan) == (
-        lab.webapp, lab.apis, lab.ai_surfaces, lab.vuln_scan)
+    assert (cfg.webapp, cfg.apis, cfg.ai_surfaces, cfg.vuln_scan, cfg.leaked_credentials) == (
+        lab.webapp, lab.apis, lab.ai_surfaces, lab.vuln_scan, lab.leaked_credentials)
     assert cfg.reporting["evidence_dir"] != lab.reporting["evidence_dir"]
     assert cfg.require_human_approval is False
     assert vars(cfg.permissions) == {**vars(lab.permissions), "active_scanning": True}

@@ -187,8 +187,26 @@ vuln_scan:
   # they get only the detection GET. To see it work, start the optional
   # WordPress target in LAB-SETUP.md (127.0.0.1:8082 in urls above).
   cms_check: true
+  # The CMS scan runs only the few templates written for the add-ons found, and
+  # many are medium or low (the Contact Form 7 lab plugin's are low: GET-only
+  # path disclosures), so widen it without widening the CVE scan above.
+  # Templates tagged intrusive (file uploads) stay excluded.
+  cms_severities: [critical, high, medium, low]
   # Latest releases of themes and Drupal modules: security-agent --update-cms-data lab/cms-data
   cms_data: "lab/cms-data"
+
+# Leaked passwords (docs/ATTACK-SURFACE.md#leaked-credentials): check the VAmPI
+# test accounts' passwords (VAMPI_*_PASSWORD) against Have I Been Pwned's Pwned
+# Passwords. Only the first 5 characters of each password's SHA-1 hash leave
+# the machine; no API key, no approval, nothing goes to a lab target. Expect a
+# confirmed "Password found in known data breaches" finding for each account
+# (pass1 and pass2 are common breached passwords). The email lookup
+# (hibp_breaches) is not used: it needs an email domain in scope, and this lab
+# scope is 127.0.0.1 only.
+leaked_credentials:
+  enabled: true
+  sources: [pwned_passwords]
+  check_api_identity_passwords: true
 
 require_human_approval: true
 

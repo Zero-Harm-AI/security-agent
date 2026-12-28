@@ -172,13 +172,16 @@ def collect_targets(config: EngagementConfig, findings: list[Any]) -> list[ScanT
 
 
 def build_command(command: str, *, templates: str, targets_file: str, resolvers_file: str, output: str,
-                  proxy_url: str, vs: VulnScan, rate: int, tags: list[str] | None = None) -> list[str]:
+                  proxy_url: str, vs: VulnScan, rate: int, tags: list[str] | None = None,
+                  severities: list[str] | None = None) -> list[str]:
     """nuclei argv. Every option that could reach outside the proxy is off or pinned.
 
     ``tags`` filters the templates (``vuln_scan.tags`` by default); an empty
     list runs every template in ``templates`` (the CMS scan picks its files).
+    ``severities`` defaults to ``vuln_scan.severities``.
     """
     tags = list(vs.tags) if tags is None else tags
+    severities = list(vs.severities) if not severities else severities
     cmd = [
         command,
         "-l", targets_file,
@@ -187,7 +190,7 @@ def build_command(command: str, *, templates: str, targets_file: str, resolvers_
         "-pt", "http",                     # HTTP templates only: they are the ones the proxy can contain.
         *(["-tags", ",".join(tags)] if tags else []),
         *(["-etags", ",".join(vs.exclude_tags)] if vs.exclude_tags else []),
-        "-s", ",".join(vs.severities),
+        "-s", ",".join(severities),
         "-proxy", proxy_url,
         "-duc",                            # No update check, no template download.
         "-ni",                             # No interactsh callback server; OAST templates are skipped.
@@ -264,6 +267,8 @@ class NucleiPlan:
     #: Shown in findings instead of ``templates`` (a temporary copy, for example).
     shown_templates: str = ""
     max_requests: int = 0
+    #: nuclei ``-s``; empty means ``vuln_scan.severities``.
+    severities: list[str] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=dict)
 
 
@@ -447,7 +452,7 @@ class VulnScanComponent(Component):
         evidence: dict[str, Any] = {
             "targets": [{"url": t.url, "from": t.sources} for t in scanned.values()],
             "templates": str(plan.shown_templates or templates), "tags": list(plan.tags or []),
-            "exclude_tags": list(vs.exclude_tags), "severities": list(vs.severities),
+            "exclude_tags": list(vs.exclude_tags), "severities": list(plan.severities or vs.severities),
             **plan.evidence,
         }
         if dropped:
@@ -464,7 +469,8 @@ class VulnScanComponent(Component):
             cmd = build_command(vs.nuclei_command, templates=str(templates.resolve()),
                                 targets_file=str(targets_file), resolvers_file=str(resolvers_file),
                                 output=str(out_file),
-                                proxy_url=proxy.base_url, vs=vs, rate=rps, tags=plan.tags)
+                                proxy_url=proxy.base_url, vs=vs, rate=rps, tags=plan.tags,
+                                severities=plan.severities)
             self.logger.info("vulnscan: running %s (proxy -> %s)", " ".join(cmd),
                              ", ".join(t.url for t in scanned.values()))
             run = self._run_nuclei(cmd, work, out_file, proxy, vs.timeout_seconds)

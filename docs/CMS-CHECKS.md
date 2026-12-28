@@ -68,16 +68,20 @@ either requests the add-on's own path (`/wp-content/plugins/<name>/`,
 `option=com_<name>`, ...) or carries the add-on's name as a tag. Version
 detection templates (`http/technologies/`) and templates that read payload
 files from the templates folder are left out, and so are templates outside
-`vuln_scan.severities` or with a tag in `exclude_tags` (nuclei would skip them
-anyway, and stops with an error when none are left). When every template for
+`vuln_scan.cms_severities` (empty, the default: the same as `severities`) or
+with a tag in `exclude_tags` (nuclei would skip them anyway, and stops with an
+error when none are left). When every template for
 the add-ons found is filtered out, the report says `CMS scan not run: the N
 nuclei template(s) for the add-ons found are outside severities ...` and lists
 them with their severity in `skipped_templates`. Many plugin templates are
-medium or low, so add those severities to run them.
+medium or low, so add those severities to `cms_severities` to run them. Only
+the few templates for the add-ons found run, so this does not make the CVE
+scan longer. Templates excluded by tag (for example `intrusive` file uploads)
+stay excluded.
 
 The picked templates are copied to a temporary folder and nuclei runs them
 the same way as the CVE scan: through the scoped proxy, offline, at the
-engagement's rate, with `methods`, `severities`, `exclude_tags`,
+engagement's rate, with `methods`, `cms_severities`, `exclude_tags`,
 `max_requests` and `timeout_seconds` from `vuln_scan`. It is high impact (step
 `nuclei_cms_scan`, which can be pre-approved in `unattended_approvals`).
 Findings are titled `nuclei <CVE or template id> [<severity>]: <name>`, and
@@ -168,6 +172,7 @@ vuln_scan:
   cms_check: true
   cms_probe_plugins: true   # readme.txt of the popular WordPress plugins
   cms_nuclei: true          # nuclei templates for the add-ons found (high impact)
+  cms_severities: [critical, high, medium, low]   # empty: the same as severities
   cms_max_requests: 400     # the CMS check's own requests per site
   cms_data: "tools/cms-data"  # optional: --update-cms-data, outdated themes and Drupal modules
   nuclei: true              # the CVE scan; can be off while cms_check is on

@@ -598,12 +598,15 @@ run before it), `audit.log`, and raw tool output under `artifacts/`.
   `--update-cms-data` has run), a core CVE lead from the NVD data,
   `XML-RPC is enabled`, `login page is reachable`, `readme.html shows the
   WordPress version`, and `user names can be listed` (the admin wrote the
-  sample post, so the REST API lists `labadmin`). At the lab's critical/high
-  severities expect `CMS scan not run: the N nuclei template(s) for the
-  add-ons found are outside severities critical, high`: the templates for
-  Contact Form 7 5.8 and the default theme are medium or low, or tagged
-  `intrusive`. Add `medium` and `low` to `severities` to run them (that also
-  makes the CVE scan much longer). Akismet ships with the image but is
+  sample post, so the REST API lists `labadmin`). The lab's
+  `cms_severities: [critical, high, medium, low]` runs the two low templates
+  for Contact Form 7 and the theme (`wp-contact-form-7-fpd` and
+  `wp-functions-php-disclosure`, GET-only path disclosures), while the CVE scan
+  stays at critical/high. Two more Contact Form 7 templates (CVE-2023-5822,
+  CVE-2025-3515: file uploads for the Drag and Drop add-on, not installed) are
+  tagged `intrusive` and stay excluded, listed in `skipped_templates`. A match
+  shows as `nuclei wp-contact-form-7-fpd [low]: ...`; whether they match
+  depends on whether the lab's PHP shows errors. Akismet ships with the image but is
   probably not reported, because its `.htaccess` only serves its CSS, JS and
   images, not `readme.txt`. With the optional Drupal and Joomla targets you
   also get `Drupal site found` / `Joomla site found`, and if the weak-password

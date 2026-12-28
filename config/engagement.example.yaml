@@ -137,6 +137,7 @@ vuln_scan:
   cms_check: false
   cms_probe_plugins: true    # WordPress: readme.txt of the popular plugins (needs templates)
   cms_nuclei: true           # nuclei templates for the add-ons found (high impact: nuclei_cms_scan)
+  cms_severities: []         # severities of those templates; empty: the same as severities
   cms_max_requests: 400      # the CMS check's own requests per site
   cms_data: ""               # latest releases of themes and Drupal modules: security-agent --update-cms-data DIR
   # Weak-password check (WordPress, Drupal, Joomla logins): try a short list of
