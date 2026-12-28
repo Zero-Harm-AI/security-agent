@@ -23,7 +23,8 @@ for nmap.
 
 ## What it catches today
 
-In plain terms, a run against the targets an engagement lists can find:
+In plain terms, a run against the targets an engagement lists can find (for what it cannot find, and why, see
+[What it protects against, and what it doesn't](AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt)):
 
 - **Open ports and what runs on them.** Discovery (nmap) finds open ports on the
   listed hosts and ranges. Infrastructure (`nmap -sV`) names the service and
@@ -161,6 +162,13 @@ note when it lands, or delete the row once the note is no longer useful.
   and belongs in the build pipeline. Libraries that never show in a banner
   (OpenSSL inside a Python app, log4j in a Java service) are therefore not
   found by this agent.
+- Authenticated (logged-in) scanning: crawling and scanning as a real user
+  to test what sits behind a login, which is how an insider or an attacker
+  with a stolen password is simulated. The agent signs in only with the API
+  checks' test accounts and the CMS weak-password check, and tests nothing
+  behind the login. Adding it would need an explicit opt-in mode with its own
+  guardrails, as a deliberate decision
+  ([why](AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt)).
 - Model-file scanning (former item C4; ModelScan, Fickling): statically
   scanning model files (`.pkl`, `.pt`, `.bin`) for pickle code execution. It
   needs the model files themselves, which a target rarely serves, and

@@ -37,6 +37,74 @@ is on purpose: a security tool that improvises can wander somewhere it was not
 allowed to go. If a language model is ever added, it may only *suggest*
 steps, under the strict rule in [section 6](#6-design-rule-plan-then-execute-for-any-language-model).
 
+### What it protects against, and what it doesn't
+
+Two ideas are easy to mix up here, so it helps to keep them apart:
+
+- **How the tool tests.** `security-agent` tests from the outside, over the
+  network, the way a stranger on the internet would. It never gets a shell
+  on a server, never reads source code, installed packages or container
+  images, and does not see the network from the inside. Security people
+  call this *black-box* or *outside-in* testing.
+- **Who you are worried about.** That is the *threat model*. An attacker
+  can be an outsider, who only reaches what is public, or an insider: an
+  employee, a contractor, or anyone holding a stolen password or a stolen
+  login session.
+
+The outside view matches the outside attacker well, and that is where most
+real break-ins start. In short, a run can find:
+
+- Known, published flaws (CVEs) in web servers, web apps and the libraries a
+  version banner reveals, such as OpenSSL, that have not been patched.
+- Outdated or vulnerable WordPress, Drupal and Joomla sites, plugins and
+  themes, exposed admin, installer and backup pages, and user names anyone
+  can list.
+- Weak passwords on logins, and passwords or email addresses that already
+  appear in known breaches (Have I Been Pwned).
+- Broken API login and access control: forged or never-expiring tokens, one
+  user reading another user's data (BOLA), and normal users reaching admin
+  functions.
+- Injection flaws such as SQL injection and cross-site scripting, missing
+  security headers and unsafe cookies.
+- Weak TLS (old protocols, weak ciphers, bad certificates).
+- Prompt injection and data leaks in chatbots, and poisoned tool
+  descriptions in MCP servers.
+
+The full list, with the guide for each check, is in the roadmap's
+[What it catches today](AI-SECURITY-ROADMAP.md#what-it-catches-today).
+
+What it does **not** catch, and why:
+
+| Threat | Why this tool can't see it | Where it is handled instead |
+| --- | --- | --- |
+| **Phishing and social engineering** | These attack people, not systems. There is nothing on the network to test. | Awareness training, email filtering, multi-factor login. |
+| **Insiders and stolen sessions** | The attacker is already logged in with a real account or a stolen session cookie. From the outside, their traffic looks like a normal user's. | Access logs and monitoring, least privilege, short sessions, multi-factor login. |
+| **Supply-chain compromise** | A poisoned library or update lives inside the software. From the outside it answers just like the real thing, and libraries that never show in a banner are not seen at all. | Dependency and image scanning in the build pipeline (see [Out of scope for now](AI-SECURITY-ROADMAP.md#out-of-scope-for-now)). |
+| **Zero-days** | The CVE checks match flaws that are already published. A flaw with no public entry yet has nothing to match. The generic injection checks may still catch some of these bugs, but there is no promise. | Fast patching, layered defenses, monitoring. |
+| **Anything behind a real login or inside the network** | Admin pages, pages and plugins only logged-in users see, internal services and server settings are out of reach from the outside. | An authenticated scan or an internal assessment. |
+
+**Logging in: where the line is.** An *authenticated* scan logs in as a
+real user and then tests everything that user can reach. It is how testers
+play the insider or the attacker with a stolen password. `security-agent`
+deliberately does not do this. It does not crawl or scan as a logged-in
+user, so it cannot change or delete data that sits behind a login. Two
+narrow checks do sign in, and both test the login itself, not what is
+behind it:
+
+- The [API checks](API-SECURITY-CHECKS.md) sign in as test accounts that
+  the client creates and lists in the config. They use them only to check
+  the sign-in and access rules (forged tokens, user A asking for user B's
+  object, a normal user calling an admin endpoint), on the endpoints and
+  objects the config names.
+- The [CMS weak-password check](CMS-CHECKS.md) (off by default) tries a
+  short list of common passwords on the login page, stops at the first one
+  that works, and does nothing once it is in.
+
+Covering the insider case would take an explicit, opt-in authenticated mode
+with its own guardrails (which account, which pages, what it may change).
+That is a deliberate decision for the future, not something to turn on by
+default.
+
 ## 2. Words used in this document
 
 | Word | Meaning |

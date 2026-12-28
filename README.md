@@ -21,6 +21,14 @@ previous one. The agent does not schedule itself: whoever deploys it sets up
 cron, CI or similar, using the pre-approved step list, exit codes and report
 comparison described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
 
+It tests from the outside, the way an attacker on the internet would, and
+does not log in as a real user to test what sits behind a login. So it finds
+unpatched known flaws, outdated CMS sites and plugins, weak or leaked
+passwords, broken API access control, injection bugs, missing security
+headers and weak TLS, but not phishing, insiders or stolen sessions,
+supply-chain compromise or zero-days. See
+[What it protects against, and what it doesn't](docs/AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt).
+
 ## Layout
 
 ```
