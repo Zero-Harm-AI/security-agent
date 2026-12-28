@@ -3,7 +3,7 @@
 This plan tracks what `security-agent` checks today, its main gaps, and the AI
 work beyond today's [AI and MCP checks](#what-it-catches-today): protecting
 `security-agent` itself once a language model is plugged in (Phase A), labeling findings
-with AI risk taxonomies (Phase B), and scanning model files (C4, planned). It
+with AI risk taxonomies (Phase B), and the AI surface checks (Phase C). It
 complements the workflow in
 [`SECURITY-TESTING-ARCHITECTURE.md`](SECURITY-TESTING-ARCHITECTURE.md) and the
 design in [`AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md).
@@ -67,6 +67,13 @@ In plain terms, a run against the targets an engagement lists can find:
   under the organization's domain and lists the ones the engagement does not
   cover yet, without contacting the target. It never scans them; a person
   decides what goes into scope ([`ATTACK-SURFACE.md`](ATTACK-SURFACE.md)).
+- **Passwords and email addresses already in known breaches.** When enabled,
+  passwords the engagement already holds (test accounts) are checked against
+  Have I Been Pwned's Pwned Passwords, sending only the first 5 characters of
+  each password's SHA-1 hash (or nothing, with a self-hosted copy), and the
+  organization's email addresses the engagement lists are looked up in HIBP's
+  breach data, with the client's written OK. Neither contacts the target
+  ([`ATTACK-SURFACE.md`](ATTACK-SURFACE.md#leaked-credentials)).
 - **What changed since the last run.** Each report marks findings as new or
   still present and lists the fixed ones, so a scheduled run can alert only on
   new findings ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)).
@@ -98,13 +105,14 @@ be target-supplied input anyway. The ZAP passive scan has since landed too
 [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)); it does not feed these
 checks, which still use only the configured endpoints. Each check runs only when the engagement lists the surface and authorizes
 it. Usage, guardrails and lab setup: [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md).
+C4 (model-file scanning) was dropped: it is out of scope, see
+[Out of scope for now](#out-of-scope-for-now).
 
 | Item | Resource | Check | License | Effort |
 |---|---|---|---|---|
 | C1 ✅ | [garak](https://github.com/NVIDIA/garak) | Probe an in-scope LLM endpoint for prompt injection and data leakage. Active → needs `active_scanning` or approval. **Done:** [`components/ai_llm.py`](../src/security_agent/components/ai_llm.py). garak talks to a loopback relay that forwards only to the configured URL at the pinned address, at `rate_limit_rps`, up to `max_requests`, and only inside the time window. `can_take_actions` endpoints (agents with tools) always need a human. Failed probes become `lead` findings tagged from the probe module (e.g. `OWASP-LLM01`, `AML.T0051.000`). | Apache-2.0 | M |
 | C2 ✅ | [promptfoo red team](https://www.promptfoo.dev/docs/red-team/) | Alternative or complement to garak; its plugins already map to OWASP LLM Top 10 and ATLAS, which feeds B1. Node CLI. **Done:** [`components/ai_promptfoo.py`](../src/security_agent/components/ai_promptfoo.py), turned on per endpoint with `probers: [garak, promptfoo]`. Same containment as C1: the loopback relay to the pinned address, `rate_limit_rps`, `max_requests` (shared with garak), the time window and the approval rules. The relay builds the endpoint's request itself, so promptfoo never sees the real URL, headers or API key. Attacks are written and graded by a local model on a loopback address. Nothing goes to promptfoo's cloud: its off switches are set, it runs with a minimal environment and a fresh config folder, cloud-only and dataset plugins are refused, and a loopback egress guard blocks and records anything else (promptfoo 0.128.0 still posts a telemetry event with telemetry off). Failed plugin/strategy pairs become `lead` findings with OWASP LLM tags from promptfoo's plugin mapping plus an ATLAS technique. See [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md#promptfoo-and-the-cloud). | MIT | M |
 | C3 ✅ | [agent-scan](https://github.com/snyk/agent-scan) (Snyk, formerly mcp-scan), [mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner) (Cisco) | When an in-scope MCP server is found, scan tool descriptions for tool poisoning and shadowing. Mostly reads metadata, so lower impact than an active scan. **Done with mcp-scanner:** [`components/ai_mcp.py`](../src/security_agent/components/ai_mcp.py). The agent fetches the metadata itself over the pinned address (streamable HTTP or HTTP+SSE; only `initialize` and the `*/list` methods, never `tools/call`), then runs `mcp-scanner static` offline with the local YARA analyzer. Local checks flag tools whose description names another tool (shadowing) and metadata with hidden-instruction markers (`<IMPORTANT>` blocks, HTML comments, invisible Unicode); either gets `ASI03`, `AML.T0098` when it asks for credentials. Tags: tool poisoning → `OWASP-LLM01`, `ASI04`, `AML.T0110.000`. agent-scan was not used: it sends tool descriptions to Snyk's API for analysis. | Apache-2.0 / Apache-2.0 | M |
-| C4 | [ModelScan](https://github.com/protectai/modelscan), [Fickling](https://github.com/trailofbits/fickling) | If an in-scope target serves model files (`.pkl`, `.pt`, `.bin`), scan them statically for pickle code execution. Only if the target hosts models. | Apache-2.0 / LGPL-3.0 (run as subprocess, don't vendor) | S–M |
 
 ### Lab targets for developing Phase C
 
@@ -127,15 +135,16 @@ production:
 Most real break-ins and website defacements start with a known, unpatched flaw
 in a web server, CMS or plugin, an exposed admin page, a stolen password, or an
 injection bug. The agent covers injection, some login weaknesses and known
-flaws in web services (E1) and in CMS sites and their plugins (E2), and suggests forgotten
-subdomains from certificate logs (E3, first part), but not yet the open items below. Each one is a roadmap item: mark it ✅ with a short "Done"
+flaws in web services (E1) and in CMS sites and their plugins (E2), suggests forgotten
+subdomains from certificate logs and checks the organization's credentials against known breaches (E3),
+and supports scheduled runs (E4). Each one is a roadmap item: mark it ✅ with a short "Done"
 note when it lands, or delete the row once the note is no longer useful.
 
 | Item | Gap | Possible approach | Effort |
 |---|---|---|---|
 | E1 ✅ | **Known vulnerabilities (CVEs).** Infrastructure reports software versions but does not say which of them have known, published flaws. This is the most common way in, so it matters most. | Match the service versions infrastructure already found against CVE data, and/or run [nuclei](https://github.com/projectdiscovery/nuclei) templates (MIT) against in-scope web targets. Same guards as other tools: pinned addresses through the scoped proxy, rate limit, time window, approval for anything active, offline template set (no cloud upload). **Done:** the `vulnscan` phase runs nuclei's CVE templates from a local template folder against the start URLs', APIs' and discovered http/https services' origins. nuclei only sees made-up `sa-cve-N.invalid` names behind the scoped proxy (pinned addresses, rate limit, budget, time window, GET/HEAD unless `destructive_checks`), runs offline (`-duc`, `-ni`, HTTP templates only, throwaway config, no cloud), and is high impact (step `nuclei_cve_scan`). One lead per CVE and host, tagged `OWASP-A03`. Added after: a version check (product versions from nmap and `Server` / `X-Powered-By` headers, including OpenSSL and OpenSSH, matched against NVD CVE data downloaded with `--update-cve-data`; leads, since distributions backport fixes) and a TLS check (nmap's TLS scripts on pinned addresses: protocols, ciphers, certificate, Heartbleed and similar; tagged `OWASP-A04`). See [`CVE-SCAN.md`](CVE-SCAN.md). Raw-request (`unsafe: true`) templates run through checked tunnels: the proxy reads and checks each request inside the tunnel before sending it to the pinned address. **Not done:** raw templates that forge `Host` or rely on ambiguous framing (request smuggling) are refused, so those CVEs rely on the version check; the version check only knows ten products and only versions a banner shows. | M |
 | E2 ✅ | **CMS checks.** Nothing looks specifically at WordPress, Drupal or Joomla: outdated core, vulnerable plugins and themes, exposed admin and login pages, user enumeration. | CMS-tagged nuclei templates once E1 lands, or a dedicated scanner run like the other outside tools. Check each tool's license and whether it needs an online API before adopting. **Done:** `vuln_scan.cms_check` (part of `vulnscan`) sends one GET per web service to detect WordPress, Drupal or Joomla, and checks only the sites where one is found: core version (matched against NVD data), plugins, modules and themes seen in the pages (WordPress versions from `readme.txt` / `style.css`, outdated against nuclei-templates' latest-release list, plus a `readme.txt` probe of ~240 popular plugins), exposed pages (login, installer, XML-RPC, logs, configuration backups, directory listings) and user listing (WordPress REST and author redirects, Drupal JSON:API). Then nuclei runs only the templates written for the add-ons found, through the same scoped proxy (step `nuclei_cms_scan`). GET only, capped per site, local data only (WPScan not adopted: online API and a license that needs payment for commercial use). See [`CMS-CHECKS.md`](CMS-CHECKS.md). Follow-up: `--update-cms-data` stores latest releases from wordpress.org and drupal.org (with Insecure / Security update marks and supported branches) for outdated themes and Drupal modules. **Weak passwords on the login:** `vuln_scan.cms_login_guessing` (off by default) POSTs a short common-password list (`cms_login_wordlist`) against the CMS login — WordPress `wp-login.php`, Drupal `/user/login`, Joomla `administrator/` — for the user names already listed (plus `cms_login_usernames`; a default `admin` name on Joomla, which can't be enumerated), below `cms_login_lockout_threshold`, stopping at the first that works and at any 429. High impact (step `cms_login_guessing`); needs `active_scanning` and `destructive_checks`. It stays outside-in: it only reports which accounts have a weak password, and does nothing once logged in. **Not done (outside-in scope):** reports say "add-ons seen" (a full list needs a login, which is out of scope); Joomla extensions are not marked outdated (no versioned public data: the Vulnerable Extensions List is free text); no Joomla user listing (no standard way without a login); no logged-in checks; other CMSs. | M |
-| E3 (subdomains ✅, leaked credentials open) | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. **Done (subdomains):** the `surface` phase (first, off by default, `surface_discovery`) asks Cert Spotter (SSLMate's CT search API) for certificates under each configured root, which must be a scope domain or a parent of one. Only the root name is sent, only to sources the engagement lists, at a fixed https URL with no redirects, a size cap and a pause between queries; the target and its DNS are never contacted. Names not in scope become `inconclusive` suggestions with no port, so nothing scans them; excluded names are dropped; the summary has YAML to paste into `scope.domains`. New names show as new in the report comparison. Failures and caps mark the check incomplete. See [`ATTACK-SURFACE.md`](ATTACK-SURFACE.md). **Not done:** leaked-credential sources (the engagement must choose which are allowed); other CT sources such as crt.sh; DNS checks of suggested names; hosts that never had a public certificate or only sit under a wildcard certificate. | M–L |
+| E3 ✅ | **Attack-surface discovery.** The agent tests only the hosts and ranges the engagement lists. It does not find forgotten subdomains, old test sites, or leaked passwords and keys that attackers look for first. | Passive subdomain listing (for example certificate-transparency logs) that only *proposes* new hosts; a human adds them to scope, nothing is scanned automatically. Leaked-credential checks only against sources the engagement authorizes, with results going through the redacting evidence store. **Done (subdomains):** the `surface` phase (first, off by default, `surface_discovery`) asks Cert Spotter (SSLMate's CT search API) for certificates under each configured root, which must be a scope domain or a parent of one. Only the root name is sent, only to sources the engagement lists, at a fixed https URL with no redirects, a size cap and a pause between queries; the target and its DNS are never contacted. Names not in scope become `inconclusive` suggestions with no port, so nothing scans them; excluded names are dropped; the summary has YAML to paste into `scope.domains`. New names show as new in the report comparison. Failures and caps mark the check incomplete. **Done (leaked credentials):** `leaked_credentials` (off by default, runs in the same `surface` phase) uses Have I Been Pwned. Passwords the engagement already holds (`passwords`, each read from an environment variable, and optionally the `apis[].identities` test accounts) are checked against Pwned Passwords by k-anonymity: only the first 5 characters of the SHA-1 hash go to `api.pwnedpasswords.com`, with response padding, and the match is made locally; `pwned_passwords_local` reads a self-hosted copy instead (off by default, for air-gapped engagements; nothing is sent). A match is a `confirmed` finding named by label only. Email addresses in `emails` (domain must be a scope domain or a parent of one) are looked up with HIBP's breached-account API, which sees each address in full, so the engagement must record the client's written OK in `email_lookup_authorization`, preflight warns, and the lookup goes through the approval gate; the API key is read from `HIBP_API_KEY` and only sent in its header. Each address found becomes a `lead` with the breaches and the data they exposed. Fixed https URLs, verified TLS, no redirects, size caps, HIBP's per-minute limit, one wait on a 429 and a stop on a second or a rejected key. Findings are tagged `OWASP-A07`. See [`ATTACK-SURFACE.md`](ATTACK-SURFACE.md). **Not done:** leaked API keys and tokens in public code (no source chosen); HIBP domain search and stealer logs (need a verified domain and a higher plan); other CT sources such as crt.sh; DNS checks of suggested names; hosts that never had a public certificate or only sit under a wildcard certificate. | M–L |
 | E4 ✅ | **Continuous or scheduled runs.** The agent runs only when someone starts it; attackers scan all the time. | Scheduling and alerting are left to the DevOps person deploying the agent (cron, CI, Kubernetes, chat or ticketing), because they depend on each team's setup; the automation phase was removed. **Done:** the agent supports unattended runs with `unattended_approvals` (high-impact steps pre-approved by ID, still held to scope, time window and permissions, every use audit-logged and in the report), a timestamped report per run (`report-<UTC time>.json`) compared with the most recent earlier one (new, still present, fixed), and `--fail-on-new` with exit code 3 for CI alerts. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md). | M |
 
 ## Out of scope for now
@@ -152,19 +161,24 @@ note when it lands, or delete the row once the note is no longer useful.
   and belongs in the build pipeline. Libraries that never show in a banner
   (OpenSSL inside a Python app, log4j in a Java service) are therefore not
   found by this agent.
+- Model-file scanning (former item C4; ModelScan, Fickling): statically
+  scanning model files (`.pkl`, `.pt`, `.bin`) for pickle code execution. It
+  needs the model files themselves, which a target rarely serves, and
+  belongs where models are built or downloaded (the ML pipeline or model
+  registry), not in an outside-in engagement test.
 
 ## Order
 
 1. A1 and A2 (done) — design rule and guardrail tests.
 2. B1 (done) — taxonomy field.
 3. C1, C2 and C3 (done; run them against the lab targets per
-   [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)), then C4 if an
-   engagement needs it. The ZAP passive scan (done, outside the roadmap's
+   [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)). C4 (model-file
+   scanning) is out of scope. The ZAP passive scan (done, outside the roadmap's
    AI items) covers general web weaknesses in the same phase.
 4. E1 (done; known vulnerabilities in web services with nuclei, plus the
    version check and TLS check, see
    [`CVE-SCAN.md`](CVE-SCAN.md)). E2 (done; CMS checks on top of it, see
-   [`CMS-CHECKS.md`](CMS-CHECKS.md)). E3 subdomain discovery is done (suggestions from CT logs, see
-   [`ATTACK-SURFACE.md`](ATTACK-SURFACE.md)); leaked-credential checks are next. E4 is done (scheduling itself is left to
+   [`CMS-CHECKS.md`](CMS-CHECKS.md)). E3 (done; subdomain suggestions from CT logs and leaked-credential
+   checks with Have I Been Pwned, see [`ATTACK-SURFACE.md`](ATTACK-SURFACE.md)). E4 is done (scheduling itself is left to
    whoever deploys the agent).
 5. D when an LLM loop is added.

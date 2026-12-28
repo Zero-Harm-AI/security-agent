@@ -97,6 +97,20 @@ surface_discovery:
   roots: []                  # e.g. [example.com]: a scope domain or a parent of one
   sources: []                # e.g. [certspotter]
 
+# Leaked credentials: check passwords the engagement holds against Have I Been
+# Pwned's Pwned Passwords (only the first 5 characters of each SHA-1 hash are
+# sent) and look up the organization's email addresses in HIBP's breach data
+# (each address is sent in full: needs the client's written OK, an approval,
+# and an API key in HIBP_API_KEY). Off by default. See docs/ATTACK-SURFACE.md.
+leaked_credentials:
+  enabled: false
+  sources: []                # e.g. [pwned_passwords, hibp_breaches]; or pwned_passwords_local
+  passwords: []              # e.g. [{name: svc-deploy, env: SA_PW_SVC_DEPLOY}]
+  check_api_identity_passwords: false   # also check apis[].identities[].password_env
+  emails: []                 # e.g. [{name: ceo, address: ceo@example.com}]
+  email_lookup_authorization: ""        # e.g. "SOW-2026-14 section 3: HIBP lookups allowed"
+  # pwned_passwords_dir: /data/pwned     # self-hosted copy, for pwned_passwords_local
+
 # Known vulnerabilities (CVEs): nuclei runs CVE templates from a local
 # templates folder against the web services found (start URLs, APIs, and the
 # http/https services the infrastructure phase identified), through the

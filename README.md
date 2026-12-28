@@ -232,7 +232,12 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   asks Cert Spotter's certificate transparency search for names under each
   configured root and reports those not in scope as `inconclusive`
   suggestions. The target is never contacted, only the root names are sent,
-  and nothing it finds is scanned. See
+  and nothing it finds is scanned. When `leaked_credentials.enabled` is true
+  (off by default), the same phase checks passwords the engagement holds
+  against Have I Been Pwned's Pwned Passwords (only a 5-character hash prefix
+  is sent, or nothing with a self-hosted copy) and, with the client's written
+  OK and approval, looks up the organization's listed email addresses in
+  HIBP's breach data. See
   [`docs/ATTACK-SURFACE.md`](docs/ATTACK-SURFACE.md).
 - **discovery** — builds a conservative `nmap` command (no version detection
   unless `active_scanning` is enabled). A port scan is active scanning, so it
