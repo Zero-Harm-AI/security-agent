@@ -104,6 +104,24 @@ Phases do not talk to each other directly. Each one adds its findings to a
 shared evidence store, and later phases read the structured results they need
 from there (for example, the list of open ports).
 
+### Before Phase 1: Surface (`components/surface.py`)
+
+**Goal:** find subdomains the engagement does not list yet, and suggest them.
+
+**How:** only when `surface_discovery` is enabled. Asks Cert Spotter, a public
+certificate transparency search, which certificates name hosts under each
+configured root (a scope domain or a parent of one). Only the root name is
+sent, only to a source the engagement lists; the target and its DNS are never
+contacted.
+
+**Asks first?** No: it sends nothing to the target. Listing the source in the
+config is what allows it, and preflight warns which names the source will see.
+
+**You get:** one *inconclusive* suggestion per name that is not in scope, with
+no port, so no phase ever scans it. Excluded names are dropped. A person
+decides what to add to `scope.domains` (see
+[`ATTACK-SURFACE.md`](ATTACK-SURFACE.md)).
+
 ### Phase 1: Discovery (`components/discovery.py`)
 
 **Goal:** find which ports answer on each target.
@@ -479,6 +497,9 @@ inside a tunnel goes under the same counts as above.
 ### Where each check sits
 
 ```
+Before Phase 1, Surface
+└── Cert Spotter lookup ...... agent sends (no proxy), to api.certspotter.com only, never to the target
+
 Phase 3, Known vulnerabilities
 └── nuclei CVE templates ..... proxy = scoped proxy (checked tunnels for raw templates)
 

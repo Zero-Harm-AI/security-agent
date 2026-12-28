@@ -54,6 +54,7 @@ security-agent/
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
 │   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis/nuclei on pinned in-scope origins
 │   └── components/              # One module per workflow phase
+│       ├── surface.py           # E3: subdomain suggestions from CT logs (Cert Spotter); never scans them
 │       ├── discovery.py         # Implemented: gated nmap discovery
 │       ├── infrastructure.py    # Implemented: gated nmap -sV on discovered ports
 │       ├── vuln_scan.py         # E1: nuclei CVE templates via the scoped proxy, plus the version check
@@ -227,6 +228,12 @@ Scope rules: exclusions (domains, IPs, or CIDRs) override everything. A range
 that contains excluded addresses is still scanned, but those addresses are
 passed to the tool (`nmap --exclude`) so they are never touched.
 
+- **surface** — when `surface_discovery.enabled` is true (off by default),
+  asks Cert Spotter's certificate transparency search for names under each
+  configured root and reports those not in scope as `inconclusive`
+  suggestions. The target is never contacted, only the root names are sent,
+  and nothing it finds is scanned. See
+  [`docs/ATTACK-SURFACE.md`](docs/ATTACK-SURFACE.md).
 - **discovery** — builds a conservative `nmap` command (no version detection
   unless `active_scanning` is enabled). A port scan is active scanning, so it
   runs only when `active_scanning` is permitted or a human approves it. The raw

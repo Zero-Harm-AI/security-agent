@@ -185,7 +185,8 @@ def test_agent_run_marks_failed_phase_and_aborts(tmp_path):
     def boom(_targets):
         raise RuntimeError("kaboom")
 
-    agent.components[0].run = boom
+    discovery = next(c for c in agent.components if c.phase == "discovery")
+    discovery.run = boom
     with pytest.raises(RuntimeError):
         agent.run()
 

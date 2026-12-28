@@ -38,10 +38,12 @@ from .components import (
     DiscoveryComponent,
     InfrastructureComponent,
     ReportingComponent,
+    SurfaceComponent,
     VulnScanComponent,
     WebAppComponent,
 )
 from .components.base import Finding
+from .components.surface import SOURCE_LABELS
 from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
 from .evidence import EvidenceStore, detectors_available
@@ -52,6 +54,7 @@ from .tools import ToolStatus, check_tools, format_tool_table, tool_problems
 
 #: Workflow phases in run order. Reporting always runs last.
 PHASES = (
+    SurfaceComponent,
     DiscoveryComponent,
     InfrastructureComponent,
     VulnScanComponent,
@@ -146,6 +149,13 @@ class Agent:
                 "Outside every authorized time window: " + ", ".join(self.config.scope.time_windows)
             )
         problems.extend(surface_scope_problems(self.config, self.scope))
+        sd = self.config.surface_discovery
+        if sd.enabled:
+            for source in sd.sources:
+                warnings.append(
+                    f"surface_discovery: {SOURCE_LABELS[source]} will be sent these names: "
+                    + ", ".join(sd.roots) + " (nothing else about the engagement)."
+                )
 
         redact = self.config.reporting.get("redact_secrets", True)
         if redact and not detectors_available():

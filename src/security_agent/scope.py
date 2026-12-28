@@ -92,6 +92,18 @@ class ScopeGuard:
             return False
         return any(net.version == auth.version and net.subnet_of(auth) for auth in self._networks)
 
+    def excluded_domain_covering(self, name: str) -> str | None:
+        """The excluded domain that is ``name`` or a parent of it, or None.
+
+        Used for names the agent did not get from the config (subdomain
+        suggestions): a name under an excluded domain is not even suggested.
+        """
+        name = normalize_domain(name)
+        for excluded in sorted(self._excluded_domains):
+            if name == excluded or name.endswith("." + excluded):
+                return excluded
+        return None
+
     def excluded_within(self, target: str) -> list[str]:
         """Excluded networks that overlap an IP/CIDR target (empty for domains)."""
         net = parse_network(target)

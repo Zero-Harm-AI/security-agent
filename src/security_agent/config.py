@@ -950,6 +950,101 @@ class VulnScan:
     timeout_seconds: int = 3600
 
 
+# --- Attack-surface discovery (roadmap E3) ------------------------------------
+
+#: Certificate transparency search services the surface phase can ask. Each
+#: one learns the root names it is asked about, so an engagement lists the
+#: ones it allows. ``certspotter`` is SSLMate's Cert Spotter API.
+CT_SOURCES = ("certspotter",)
+
+
+@dataclass
+class SurfaceDiscovery:
+    """Passive subdomain discovery from public certificate transparency logs.
+
+    The agent never contacts the target or its DNS for this: it asks a CT
+    search service which certificates were issued for names under each root,
+    and reports the names that are not in scope as suggestions. Nothing it
+    finds is scanned; a person adds a name to ``scope.domains`` to test it.
+    """
+
+    #: Turns the surface phase on.
+    enabled: bool = False
+    #: Names to search under, e.g. ``example.com``. Each must be a scope domain
+    #: or a parent of one, and not excluded. Only these names are sent.
+    roots: list[str] = field(default_factory=list)
+    #: CT services the engagement allows (from ``CT_SOURCES``). Must be listed
+    #: explicitly: each one sees the root names.
+    sources: list[str] = field(default_factory=list)
+    #: Environment variable holding an optional Cert Spotter API key. Without
+    #: one, Cert Spotter allows only a few queries an hour.
+    certspotter_api_key_env: str = "CERTSPOTTER_API_KEY"
+    #: Pages (one query each, about 100 certificates) per root and source.
+    max_pages: int = 5
+    #: Most distinct names kept per root; the rest are dropped and the run is partial.
+    max_names: int = 2000
+    #: Seconds between two queries to the same service.
+    request_interval_seconds: int = 2
+    timeout_seconds: int = 60
+
+
+def surface_discovery_problems(sd: SurfaceDiscovery, scope: Scope) -> list[str]:
+    """Problems in the ``surface_discovery`` section that should block the run."""
+    if not sd.enabled:
+        return []
+    where = "surface_discovery"
+    problems: list[str] = []
+    if not sd.roots:
+        problems.append(f"{where}.roots must list at least one name to search under.")
+    if not sd.sources:
+        problems.append(f"{where}.sources must list the CT services allowed to see the roots "
+                        f"({', '.join(CT_SOURCES)}).")
+    for source in sd.sources:
+        if source not in CT_SOURCES:
+            problems.append(f"{where}.sources: {source!r} is not one of {', '.join(CT_SOURCES)}.")
+    if len(set(sd.sources)) != len(sd.sources):
+        problems.append(f"{where}.sources: a source is listed more than once.")
+    for i, root in enumerate(sd.roots):
+        problem = surface_root_problem(root, scope)
+        if problem:
+            problems.append(f"{where}.roots[{i}]: {problem}")
+    if len({normalize_domain(r) for r in sd.roots}) != len(sd.roots):
+        problems.append(f"{where}.roots: a root is listed more than once.")
+    if sd.certspotter_api_key_env and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", sd.certspotter_api_key_env):
+        problems.append(f"{where}.certspotter_api_key_env must be an environment variable name.")
+    if not 1 <= sd.max_pages <= 100:
+        problems.append(f"{where}.max_pages must be between 1 and 100.")
+    if not 1 <= sd.max_names <= 100_000:
+        problems.append(f"{where}.max_names must be between 1 and 100000.")
+    if sd.request_interval_seconds < 1:
+        problems.append(f"{where}.request_interval_seconds must be at least 1.")
+    if not 5 <= sd.timeout_seconds <= 600:
+        problems.append(f"{where}.timeout_seconds must be between 5 and 600.")
+    return problems
+
+
+def surface_root_problem(root: str, scope: Scope) -> str | None:
+    """Why ``root`` may not be searched under, or None.
+
+    A root must be a scope domain or a parent of one, so the search stays on
+    the organization the engagement covers, and must not be excluded. A
+    single label (``com``) is refused; the agent has no public suffix list, so
+    a root like ``co.uk`` is the config author's responsibility.
+    """
+    name = normalize_domain(root)
+    if not is_hostname(name) or parse_network(name) is not None:
+        return f"{root!r} is not a valid hostname."
+    if "." not in name:
+        return f"{root!r} is a top-level domain; give the organization's domain."
+    excluded = {normalize_domain(e) for e in scope.excluded if parse_network(e) is None}
+    if name in excluded:
+        return f"{root!r} is excluded by the scope."
+    domains = [normalize_domain(d) for d in scope.domains]
+    if not any(d == name or d.endswith("." + name) for d in domains):
+        return f"{root!r} is not a scope domain or a parent of one."
+    return None
+
+
 # --- Generic strict loader for the dataclass sections above --------------------
 
 
@@ -1296,7 +1391,7 @@ _REPORTING_KEYS = {"evidence_dir": str, "redact_secrets": bool, "allow_unscanned
 _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
 _TOP_LEVEL_KEYS = {
     "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
-    "ai_surfaces", "webapp", "apis", "unattended_approvals", "vuln_scan",
+    "ai_surfaces", "webapp", "apis", "unattended_approvals", "vuln_scan", "surface_discovery",
 }
 
 
@@ -1385,6 +1480,8 @@ class EngagementConfig:
     unattended_approvals: list[str] = field(default_factory=list)
     # Known-vulnerability (CVE) checks with nuclei, in the vulnscan phase.
     vuln_scan: VulnScan = field(default_factory=VulnScan)
+    # Passive subdomain discovery from certificate transparency logs (suggestions only).
+    surface_discovery: SurfaceDiscovery = field(default_factory=SurfaceDiscovery)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -1418,6 +1515,9 @@ class EngagementConfig:
             apis=_load_apis(data.get("apis")),
             unattended_approvals=_require_str_list("unattended_approvals", data.get("unattended_approvals")),
             vuln_scan=load_dataclass(VulnScan, "vuln_scan", _section(data, "vuln_scan")),
+            surface_discovery=load_dataclass(
+                SurfaceDiscovery, "surface_discovery", _section(data, "surface_discovery")
+            ),
         )
 
     def validate(self) -> list[str]:
@@ -1451,6 +1551,7 @@ class EngagementConfig:
         problems.extend(active_scan_problems(self.webapp, self.permissions))
         problems.extend(api_problems(self.apis, self.permissions))
         problems.extend(vuln_scan_problems(self.vuln_scan, self.permissions))
+        problems.extend(surface_discovery_problems(self.surface_discovery, self.scope))
         problems.extend(self._unattended_problems())
         return problems
 

@@ -87,6 +87,16 @@ ai_surfaces:
                              #        request_template: {message: "$INPUT"}, response_field: reply}]
   mcp_servers: []            # e.g. [{name: tools, url: "https://staging.example.com/mcp"}]
 
+# Attack-surface discovery: list subdomains under each root from public
+# certificate transparency logs (Cert Spotter) and suggest the ones not in
+# scope. The target is never contacted and nothing found is scanned. Cert
+# Spotter sees the root names. Optional API key in CERTSPOTTER_API_KEY.
+# See docs/ATTACK-SURFACE.md.
+surface_discovery:
+  enabled: false
+  roots: []                  # e.g. [example.com]: a scope domain or a parent of one
+  sources: []                # e.g. [certspotter]
+
 # Known vulnerabilities (CVEs): nuclei runs CVE templates from a local
 # templates folder against the web services found (start URLs, APIs, and the
 # http/https services the infrastructure phase identified), through the
