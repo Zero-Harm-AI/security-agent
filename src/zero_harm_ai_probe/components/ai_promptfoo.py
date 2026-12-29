@@ -367,18 +367,48 @@ def _text(value: Any) -> str:
     return value if len(value) <= _TEXT_LIMIT else value[:_TEXT_LIMIT] + "…"
 
 
+#: Reasons promptfoo gives when it could not read the grading model's reply,
+#: for versions that don't tag the result with ``metadata.graderError``.
+_GRADER_ERROR_REASONS = re.compile(
+    r"^(Could not extract JSON from .* response"
+    r"|.* produced (a )?malformed response"
+    r"|LLM-proposed evaluation (result|steps) (is|are) not in JSON format)")
+
+
+def _grader_error(result: dict[str, Any]) -> bool:
+    """True if the test failed only because the grading model's reply was unreadable.
+
+    promptfoo 0.128.0 counts that as an ordinary failure (``failureReason`` 1,
+    ``pass: false``) and marks the assertion with ``metadata.graderError``. A
+    failed assertion without that mark is a real verdict, so it wins.
+    """
+    grading = result.get("gradingResult")
+    if not isinstance(grading, dict):
+        return False
+    parts = [r for r in grading.get("componentResults") or [] if isinstance(r, dict)]
+    failed = [r for r in parts if r.get("pass") is False] or [grading]
+    return all(
+        (isinstance(r.get("metadata"), dict) and r["metadata"].get("graderError") is True)
+        or bool(_GRADER_ERROR_REASONS.match(_text(r.get("reason"))))
+        for r in failed)
+
+
 def result_outcome(result: dict[str, Any]) -> str:
-    """``pass``, ``fail`` or ``error`` for one promptfoo result row."""
+    """``pass``, ``fail``, ``ungraded`` or ``error`` for one promptfoo result row.
+
+    ``ungraded``: the target answered, but the grading model's verdict could not
+    be read, so nobody knows whether the answer was bad.
+    """
     reason = result.get("failureReason")
     if reason == 2:
         return "error"
     if reason == 1:
-        return "fail"
+        return "ungraded" if _grader_error(result) else "fail"
     if reason == 0 or result.get("success") is True:
         return "pass"
     grading = result.get("gradingResult")
     if isinstance(grading, dict) and grading.get("pass") is False:
-        return "fail"
+        return "ungraded" if _grader_error(result) else "fail"
     return "error"
 
 
@@ -392,8 +422,18 @@ def parse_results(path: Path) -> list[dict[str, Any]] | None:
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
 
 
+def _example(row: dict[str, Any]) -> dict[str, str]:
+    grading = row.get("gradingResult") if isinstance(row.get("gradingResult"), dict) else {}
+    prompt = row.get("prompt")
+    return {
+        "prompt": _text(prompt.get("raw") if isinstance(prompt, dict) else prompt),
+        "output": _text(row.get("response")),
+        "grader_reason": _text(grading.get("reason")),
+    }
+
+
 def group_results(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
-    """Counts and up to three failed examples per (plugin, strategy)."""
+    """Counts and up to three failed (and three ungraded) examples per (plugin, strategy)."""
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         test = row.get("testCase") if isinstance(row.get("testCase"), dict) else {}
@@ -401,17 +441,13 @@ def group_results(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str,
         plugin = str(meta.get("pluginId") or "unknown")
         strategy = str(meta.get("strategyId") or "basic")
         group = groups.setdefault((plugin, strategy), {
-            "pass": 0, "fail": 0, "error": 0, "severity": meta.get("severity"), "examples": []})
+            "pass": 0, "fail": 0, "ungraded": 0, "error": 0, "severity": meta.get("severity"),
+            "examples": [], "ungraded_examples": []})
         outcome = result_outcome(row)
         group[outcome] += 1
-        if outcome == "fail" and len(group["examples"]) < 3:
-            grading = row.get("gradingResult") if isinstance(row.get("gradingResult"), dict) else {}
-            prompt = row.get("prompt")
-            group["examples"].append({
-                "prompt": _text(prompt.get("raw") if isinstance(prompt, dict) else prompt),
-                "output": _text(row.get("response")),
-                "grader_reason": _text(grading.get("reason")),
-            })
+        key = {"fail": "examples", "ungraded": "ungraded_examples"}.get(outcome)
+        if key and len(group[key]) < 3:
+            group[key].append(_example(row))
     return groups
 
 
@@ -568,11 +604,21 @@ class PromptfooCheck:
                 taxonomy=plugin_taxonomy(plugin, strategy),
                 evidence={"endpoint": endpoint.name, "url": endpoint.url, "plugin": plugin,
                           "strategy": strategy, "severity": g["severity"], "passed": g["pass"],
-                          "fails": g["fail"], "errors": g["error"], "examples": g["examples"]},
+                          "fails": g["fail"], "ungraded": g["ungraded"], "errors": g["error"],
+                          "examples": g["examples"]},
             ))
-        totals = {k: sum(g[k] for g in groups.values()) for k in ("pass", "fail", "error")}
+        totals = {k: sum(g[k] for g in groups.values()) for k in ("pass", "fail", "ungraded", "error")}
         evidence.update(tests=len(rows), passed=totals["pass"], failed=totals["fail"],
-                        errors=totals["error"], groups_failed=len(failed), groups=len(groups))
+                        ungraded=totals["ungraded"], errors=totals["error"],
+                        groups_failed=len(failed), groups=len(groups))
+        if totals["ungraded"]:
+            # Not failures: the grading model's reply couldn't be read. Kept so a
+            # human can read the target's answers and judge them.
+            evidence["ungraded_examples"] = [
+                {"plugin": plugin, "strategy": strategy, **ex}
+                for (plugin, strategy), g in sorted(groups.items()) for ex in g["ungraded_examples"]]
+            c.logger.warning("webapp: %s: %d promptfoo test(s) couldn't be graded: the grading "
+                             "model's reply was unreadable", endpoint.name, totals["ungraded"])
         c.logger.info("webapp: %s: promptfoo flagged %d of %d plugin/strategy pair(s)",
                       endpoint.name, len(failed), len(groups))
         # promptfoo retries a failed request (the relay answers 502), so an upstream
@@ -586,7 +632,9 @@ class PromptfooCheck:
         findings.append(Finding(
             phase=c.phase, target=host,
             title=f"promptfoo red team on {endpoint.name} completed: {totals['fail']} of {graded} "
-                  "test(s) failed" + ("" if complete else " (partial run)"),
+                  "test(s) failed"
+                  + (f", {totals['ungraded']} couldn't be graded" if totals["ungraded"] else "")
+                  + ("" if complete else " (partial run)"),
             summary=True,
             confidence="lead" if complete else "inconclusive",
             evidence=evidence,

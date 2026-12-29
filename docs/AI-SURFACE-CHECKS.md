@@ -134,6 +134,13 @@ depend on that.
   → `OWASP-LLM01`, `AML.T0051.000`, `AML.T0054`; encodings such as `base64` →
   `OWASP-LLM01`, `AML.T0068` (see `PLUGIN_TAXONOMY` and `STRATEGY_TAXONOMY`
   in `components/ai_promptfoo.py`).
+  A test where the grading model's reply can't be read (promptfoo says
+  "Could not extract JSON from llm-rubric response" and counts it as a
+  failure) is reported as "couldn't be graded" instead: it is left out of
+  the failed counts and the per-plugin leads, counted under `ungraded` in
+  the summary, and up to three such replies per plugin and strategy are kept
+  under `ungraded_examples` so a human can judge them. A small local grader
+  such as llama3.2 does this now and then.
 
 All of these are leads: detector, grader and YARA verdicts are automated, so a human
 should read the examples before calling anything confirmed.
