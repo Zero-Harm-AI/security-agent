@@ -62,6 +62,7 @@ zero-harm-ai-probe/
 │   ├── audit.py                 # Audit logging (console + evidence/audit.log)
 │   ├── evidence.py              # Evidence store + redacted report writer
 │   ├── report_format.py         # Report file names and finding fingerprints
+│   ├── html_report.py           # Readable HTML page made from a JSON report (--html)
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
 │   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis/nuclei on pinned in-scope origins
@@ -183,7 +184,29 @@ zhai-probe --config config/engagement.yaml
 # Write the report, audit.log and tool output to another folder than the
 # config's reporting.evidence_dir (the run prints the report's path at the end):
 zhai-probe --config config/engagement.yaml --evidence-dir evidence/nightly
+
+# Also write a readable HTML page next to the JSON report
+# (report-<UTC time>.html), for people and clients:
+zhai-probe --config config/engagement.yaml --html
+
+# Make the HTML page for a report you already have (no config, scans nothing):
+zhai-probe --html-from evidence/report-20261229T043456Z.json
 ```
+
+The HTML page is one self-contained file: no scripts, and nothing loaded from
+the internet, so it opens offline or as a mail attachment. It is made from the
+redacted JSON report, so it holds nothing the JSON does not. It starts with
+counts per area, a table of every finding by severity, then each finding with
+what to do and its evidence (confirmed findings open, the rest one click
+away), the checks that stopped early, the risk-list tags, the pre-approved
+steps that ran, and what each check did. Severity is only shown where the tool
+that found the problem rated it (nuclei, ZAP, promptfoo, the CMS check, the
+version check); the agent rates nothing itself. Long lists and text are cut,
+with a note; the JSON keeps everything. Text from the targets and from
+chatbot answers is shown as plain text only, and the page's
+Content-Security-Policy blocks scripts and network requests even if markup
+slipped through. It is written owner-only, like the JSON. Treat it as
+confidential: it describes the weaknesses found.
 
 ## Test
 

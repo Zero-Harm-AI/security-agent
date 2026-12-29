@@ -374,6 +374,13 @@ earlier reports are never overwritten. The report holds:
 - the high-impact steps the config pre-approved and each time one ran
   without a prompt.
 
+With `--html`, the run also writes a readable page next to the report
+(`report-<UTC time>.html`), and `--html-from <report>` makes one for an
+existing report. The page is built from the redacted JSON only, loads nothing
+from the internet and runs no scripts, and shows text from the targets as
+plain text (`html_report.py`). The JSON stays the record that other tools
+read.
+
 Everything in the report is redacted. Raw evidence files (scan XML, HAR files,
 tool reports) are kept next to it under `evidence/`, and `audit.log` holds the
 step-by-step record.

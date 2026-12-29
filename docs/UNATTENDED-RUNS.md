@@ -180,6 +180,11 @@ Report: evidence/report-20261218T170930Z.json
 Audit log: evidence/audit.log
 ```
 
+With `--html`, a readable copy for people is written next to the report and
+named between those two lines (`HTML report: evidence/report-20261218T170930Z.html`).
+If the page cannot be written, the run prints a warning and keeps its exit
+code; `zhai-probe --html-from <report>` can make it later.
+
 The folder comes from `reporting.evidence_dir` in the config;
 `--evidence-dir <folder>` overrides it for one run, for example to give each
 pipeline or environment its own folder without editing the config. The file

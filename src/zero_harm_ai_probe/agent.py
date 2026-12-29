@@ -16,6 +16,10 @@ command, exit codes, and a timestamped report per run
 - 0: the run completed
 - 1: refused by preflight, or aborted (scope or time window)
 - 2: config file not found
+
+``--html`` adds a readable HTML page next to each report, and ``--html-from
+REPORT`` makes one from an existing report (exit 1 if a report could not be
+converted); see ``zero_harm_ai_probe.html_report``.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from .components.surface import SOURCE_LABELS
 from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
 from .evidence import EvidenceStore, detectors_available
+from .html_report import ReportError, write_html_report
 from .scope import Resolver, ScopeError, ScopeGuard, resolve_host
 from .tools import ToolStatus, check_tools, format_tool_table, tool_problems
 
@@ -217,6 +222,21 @@ def main(argv: list[str] | None = None) -> int:
              "DIR/report-<UTC time>.json; earlier reports are kept.",
     )
     parser.add_argument(
+        "--html",
+        action="store_true",
+        help="Also write a readable HTML version of the report next to it "
+             "(report-<UTC time>.html): one self-contained page for people, from the "
+             "same redacted findings. The JSON report is written as before.",
+    )
+    parser.add_argument(
+        "--html-from",
+        metavar="REPORT",
+        action="append",
+        default=[],
+        help="Write the HTML version of an existing JSON report next to it "
+             "(REPORT with .html), then exit. Repeatable. Needs no config and scans nothing.",
+    )
+    parser.add_argument(
         "--update-cve-data",
         metavar="DIR",
         help="Download the CVEs of the products the version check knows (OpenSSL, Apache, "
@@ -242,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.html_from:
+        return _html_from(args.html_from)
     if args.update_cve_data:
         return _update_cve_data(args.update_cve_data)
     if args.update_cms_data:
@@ -290,18 +312,40 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Aborting: {exc}", file=sys.stderr)
         exit_code = 1
     finally:
-        _print_report_location(agent)
+        _print_report_location(agent, html=args.html)
     return exit_code
 
 
-def _print_report_location(agent: Agent) -> None:
-    """Tell the operator where this run's report and audit log are."""
+def _print_report_location(agent: Agent, *, html: bool = False) -> None:
+    """Tell the operator where this run's report and audit log are.
+
+    With ``html``, also write the HTML version of the report. If that fails
+    the run's exit code is unchanged: the JSON report is the record, and
+    ``--html-from`` can make the page later.
+    """
     report = agent.evidence.report_path
     if report is None:
         print("No report was written for this run.", file=sys.stderr)
         return
     print(f"Report: {report}")
+    if html:
+        try:
+            print(f"HTML report: {write_html_report(report)}")
+        except (OSError, ReportError) as exc:
+            print(f"Warning: could not write the HTML report: {exc}", file=sys.stderr)
     print(f"Audit log: {report.parent / 'audit.log'}")
+
+
+def _html_from(reports: list[str]) -> int:
+    """``--html-from REPORT``: write the HTML version of existing JSON reports."""
+    exit_code = 0
+    for report in reports:
+        try:
+            print(f"HTML report: {write_html_report(report)}")
+        except (OSError, ReportError) as exc:
+            print(f"Could not convert {report}: {exc}", file=sys.stderr)
+            exit_code = 1
+    return exit_code
 
 
 def _check_only(config_path: str, *, strict: bool) -> int:
