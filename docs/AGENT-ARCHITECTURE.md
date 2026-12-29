@@ -1,6 +1,6 @@
-# How security-agent works
+# How zero-harm-ai-probe works
 
-This document explains what `security-agent` does and how it keeps itself
+This document explains what `zero-harm-ai-probe` does and how it keeps itself
 safe while doing it. It is written for readers who are not security
 specialists. If you want the testing method behind it, see
 [`SECURITY-TESTING-ARCHITECTURE.md`](SECURITY-TESTING-ARCHITECTURE.md). The
@@ -8,7 +8,7 @@ how-to guides for each kind of check are linked from the sections below.
 
 ## 1. What this tool does
 
-`security-agent` tests computer systems for security weaknesses, but only
+`zero-harm-ai-probe` tests computer systems for security weaknesses, but only
 systems that someone has given written permission to test. Think of it as a
 careful building inspector. It is given a list of buildings it may enter, the
 hours it may work, and the things it may touch. It walks through in a fixed
@@ -42,7 +42,7 @@ steps, under the strict rule in [section 6](#6-design-rule-plan-then-execute-for
 
 Two ideas are easy to mix up here, so it helps to keep them apart:
 
-- **How the tool tests.** `security-agent` tests from the outside, over the
+- **How the tool tests.** `zero-harm-ai-probe` tests from the outside, over the
   network, the way a stranger on the internet would. It never gets a shell
   on a server, never reads source code, installed packages or container
   images, and does not see the network from the inside. Security people
@@ -86,7 +86,7 @@ What it does **not** catch, and why:
 
 **Logging in: where the line is.** An *authenticated* scan logs in as a
 real user and then tests everything that user can reach. It is how testers
-play the insider or the attacker with a stolen password. `security-agent`
+play the insider or the attacker with a stolen password. `zero-harm-ai-probe`
 deliberately does not do this. It does not crawl or scan as a logged-in
 user, so it cannot change or delete data that sits behind a login. Two
 narrow checks do sign in, and both test the login itself, not what is
@@ -156,7 +156,7 @@ allow.
 
 ### Before anything is sent: preflight
 
-`python -m security_agent --config <file>` first runs a preflight. It
+`zhai-probe --config <file>` first runs a preflight. It
 validates the config, checks the tools, checks that the current time is inside
 an allowed window, checks that every start URL, API, AI endpoint and
 `vuln_scan` URL in the config is in scope, checks that its domains resolve to allowed addresses, and
@@ -451,7 +451,7 @@ confirms it.
 ```mermaid
 flowchart TB
     subgraph local["Your machine (127.0.0.1)"]
-        agent["<b>security-agent</b><br/>crawler (GET only)"]
+        agent["<b>zero-harm-ai-probe</b><br/>crawler (GET only)"]
         har["<b>HAR file (evidence)</b>"]
         zap["<b>ZAP</b><br/>passive rules only"]
         sink["<b>Sink</b><br/>403 + records attempt"]
@@ -685,7 +685,7 @@ config), guards between the agent and the world (scope guard and approval
 gate), an orchestrator (`agent.py`), and a set of capabilities (the phases).
 What differs is **who decides the next step**.
 
-| Design | Who decides the next step | Good for | Compared with security-agent |
+| Design | Who decides the next step | Good for | Compared with zero-harm-ai-probe |
 | --- | --- | --- | --- |
 | **This tool: fixed pipeline** | The code, in a fixed order | Work that must stay predictable and bounded | — |
 | **Model + tools in a loop** (ReAct, tool calling) | The model, after each result | Open-ended tasks | Flexible, but can wander; that is the risk this tool avoids |

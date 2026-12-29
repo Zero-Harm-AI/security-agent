@@ -322,7 +322,7 @@ def fetch_metadata(session: StreamableHTTPSession | SSESession) -> dict[str, Any
         init = session.call("initialize", {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": {"name": "security-agent", "version": __version__},
+            "clientInfo": {"name": "zero-harm-ai-probe", "version": __version__},
         }, next(ids)) or {}
         version = init.get("protocolVersion")
         session.negotiated(version if isinstance(version, str) else None)

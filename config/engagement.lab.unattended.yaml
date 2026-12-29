@@ -6,8 +6,8 @@
 # require_human_approval and unattended_approvals differ.
 #
 # Run (VAmPI passwords as in docs/LAB-SETUP.md):
-#   .venv/bin/security-agent --config config/engagement.lab.unattended.yaml --dry-run
-#   .venv/bin/security-agent --config config/engagement.lab.unattended.yaml < /dev/null
+#   .venv/bin/zhai-probe --config config/engagement.lab.unattended.yaml --dry-run
+#   .venv/bin/zhai-probe --config config/engagement.lab.unattended.yaml < /dev/null
 #
 # Setup, targets and what to expect: docs/LAB-SETUP.md.
 #
@@ -192,7 +192,7 @@ vuln_scan:
   timeout_seconds: 3600
   # Version check: product versions from nmap and Server / X-Powered-By headers
   # against NVD's CVE data. Download it first:
-  #   .venv/bin/security-agent --update-cve-data lab/cve-data
+  #   .venv/bin/zhai-probe --update-cve-data lab/cve-data
   version_check: true
   cve_data: "lab/cve-data"
   # TLS check: nmap's TLS scripts on the TLS ports found (see LAB-SETUP.md for
@@ -207,7 +207,7 @@ vuln_scan:
   # path disclosures), so widen it without widening the CVE scan above.
   # Templates tagged intrusive (file uploads) stay excluded.
   cms_severities: [critical, high, medium, low]
-  # Latest releases of themes and Drupal modules: security-agent --update-cms-data lab/cms-data
+  # Latest releases of themes and Drupal modules: zhai-probe --update-cms-data lab/cms-data
   cms_data: "lab/cms-data"
 
 # Leaked passwords (docs/ATTACK-SURFACE.md#leaked-credentials): check the VAmPI

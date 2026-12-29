@@ -35,10 +35,10 @@ preflight refuses to run in that state unless the engagement sets
 Each run writes a new report named for the UTC time it was written,
 ``report-<YYYYMMDDTHHMMSSZ>.json``; earlier reports are kept. The report groups
 findings by confidence and also indexes them by AI risk taxonomy ID
-(``Finding.taxonomy``; see ``security_agent.taxonomy``). Each finding carries a
+(``Finding.taxonomy``; see ``zero_harm_ai_probe.taxonomy``). Each finding carries a
 stable ``fingerprint`` and the report lists the checks that stopped early or
 did not run (``incomplete_checks``), so other tools can compare runs: see
-``security_agent.report_format``. The agent itself does not compare runs. It
+``zero_harm_ai_probe.report_format``. The agent itself does not compare runs. It
 also lists the high-impact
 steps the engagement pre-approved (``unattended_approvals``) and every time
 one was used without a human prompt.

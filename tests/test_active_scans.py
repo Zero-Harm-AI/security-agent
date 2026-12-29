@@ -20,8 +20,10 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 
-from security_agent.components import WebAppComponent, api_schemathesis, zap_active, zap_passive
-from security_agent.config import (
+from tests._helpers import fake_resolver, make_config, make_deps
+from tests.test_webapp_zap import FakeZap
+from zero_harm_ai_probe.components import WebAppComponent, api_schemathesis, zap_active, zap_passive
+from zero_harm_ai_probe.config import (
     DEFAULT_INJECTION_RULES,
     ApiIdentity,
     ApiLogin,
@@ -34,8 +36,6 @@ from security_agent.config import (
     ZapActiveScan,
     active_scan_problems,
 )
-from tests._helpers import fake_resolver, make_config, make_deps
-from tests.test_webapp_zap import FakeZap
 
 DOMAIN = "staging.example.com"
 PAYLOAD = "<script>alert(1)</script>"

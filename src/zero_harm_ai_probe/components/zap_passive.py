@@ -187,7 +187,7 @@ class ZapDaemon:
         self.timeout = timeout
         self.port = free_port()
         self._key = secrets.token_hex(24)
-        self.home = Path(tempfile.mkdtemp(prefix="security-agent-zap-"))
+        self.home = Path(tempfile.mkdtemp(prefix="zero-harm-ai-probe-zap-"))
         self.cmd = build_command(command, self.port, self._key, self.home, session)
         self.api = ZapAPI(self.port, self._key)
         self.version = ""

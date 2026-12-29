@@ -128,8 +128,8 @@ it needs **both** `permissions.active_scanning` and
 `vuln_scan.cms_data` points to a folder written by:
 
 ```sh
-security-agent --update-cms-data tools/cms-data
-security-agent --update-cms-data tools/cms-data --from-report evidence/report.json
+zhai-probe --update-cms-data tools/cms-data
+zhai-probe --update-cms-data tools/cms-data --from-report evidence/report.json
 ```
 
 The first form downloads the latest release of the ~1,000 most popular

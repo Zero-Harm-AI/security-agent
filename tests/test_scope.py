@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from security_agent.config import Scope
-from security_agent.scope import ScopeError, ScopeGuard
 from tests._helpers import fake_resolver
+from zero_harm_ai_probe.config import Scope
+from zero_harm_ai_probe.scope import ScopeError, ScopeGuard
 
 
 def _guard(**overrides) -> ScopeGuard:

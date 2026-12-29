@@ -24,9 +24,10 @@ from pathlib import Path
 
 import pytest
 
-from security_agent.agent import Agent
-from security_agent.components import WebAppComponent, ai_llm, ai_mcp
-from security_agent.config import (
+from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
+from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.components import WebAppComponent, ai_llm, ai_mcp
+from zero_harm_ai_probe.config import (
     DEFAULT_GARAK_PROBES,
     AISurfaces,
     ConfigError,
@@ -35,9 +36,8 @@ from security_agent.config import (
     MCPServer,
     ai_surface_problems,
 )
-from security_agent.pinned_http import Endpoint, PinnedClient, RateLimiter
-from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
+from zero_harm_ai_probe.pinned_http import Endpoint, PinnedClient, RateLimiter
+from zero_harm_ai_probe.scope import ScopeError
 
 DOMAIN = "staging.example.com"
 
@@ -384,7 +384,7 @@ def test_pinned_client_connects_to_the_pinned_address_with_the_real_host(llm_ser
 
 
 def test_pinned_https_connects_to_the_address_but_verifies_the_name(monkeypatch):
-    from security_agent import pinned_http
+    from zero_harm_ai_probe import pinned_http
 
     connected, wrapped = [], []
 
@@ -405,7 +405,7 @@ def test_pinned_https_connects_to_the_address_but_verifies_the_name(monkeypatch)
 
 
 def test_pinned_client_tries_the_next_address(monkeypatch, llm_server):
-    from security_agent import pinned_http
+    from zero_harm_ai_probe import pinned_http
 
     real = pinned_http.socket.create_connection
 

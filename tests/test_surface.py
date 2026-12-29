@@ -8,8 +8,8 @@ from dataclasses import replace
 
 import pytest
 
-from security_agent.agent import PHASES, Agent
-from security_agent.components.surface import (
+from zero_harm_ai_probe.agent import PHASES, Agent
+from zero_harm_ai_probe.components.surface import (
     CERTSPOTTER_URL,
     SUGGESTION_PREFIX,
     FetchResult,
@@ -17,8 +17,8 @@ from security_agent.components.surface import (
     _http_fetch,
     clean_name,
 )
-from security_agent.config import ConfigError, EngagementConfig, SurfaceDiscovery
-from security_agent.scope import ScopeError
+from zero_harm_ai_probe.config import ConfigError, EngagementConfig, SurfaceDiscovery
+from zero_harm_ai_probe.scope import ScopeError
 
 from ._helpers import fake_resolver, make_config, make_deps, report_file
 

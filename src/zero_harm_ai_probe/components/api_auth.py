@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     from ..scope import PinnedTarget
     from .base import Component
 
-USER_AGENT = "security-agent-api/0.1 (authorized security assessment)"
+USER_AGENT = "zero-harm-ai-probe-api/0.1 (authorized security assessment)"
 EXCERPT = 300
 THROTTLE_STATUSES = (423, 429)
 

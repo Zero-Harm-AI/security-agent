@@ -4,7 +4,7 @@ The CMS check (``vuln_scan.cms_check``) can say an add-on is behind its
 latest release only if it knows that release. nuclei-templates lists the
 latest version of about 240 popular WordPress plugins, but nothing for themes
 or Drupal. This module downloads that data into a local folder, the same way
-``security_agent.cve_data`` does for CVEs, so scans stay offline and use data
+``zero_harm_ai_probe.cve_data`` does for CVEs, so scans stay offline and use data
 you can date:
 
 - **WordPress plugins and themes**: the wordpress.org API
@@ -16,7 +16,7 @@ you can date:
   release that has a known flaw as *Insecure*, and each fix as a *Security
   update*, so a Drupal module can be reported as insecure, not only as old.
 
-``security-agent --update-cms-data DIR`` is the only step that goes online.
+``zhai-probe --update-cms-data DIR`` is the only step that goes online.
 It sends only add-on names (``contact-form-7``, ``token``), never anything
 about a target. Joomla is not covered: its extensions have no public
 release-history service, and the Vulnerable Extensions List feed names
@@ -60,7 +60,7 @@ Fetch = Callable[[str], bytes]
 
 
 def _http_fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "security-agent"})  # noqa: S310
+    request = urllib.request.Request(url, headers={"User-Agent": "zero-harm-ai-probe"})  # noqa: S310
     with urllib.request.urlopen(request, timeout=60) as resp:  # noqa: S310 - fixed https URLs
         return resp.read(20_000_000)
 
@@ -156,7 +156,7 @@ def load(directory: str | Path) -> CmsData:
     root = Path(directory).expanduser()
     manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
-        raise ValueError(f"{root / MANIFEST} is not a security-agent CMS data manifest")
+        raise ValueError(f"{root / MANIFEST} is not a zero-harm-ai-probe CMS data manifest")
     data = CmsData(root, manifest)
     for key, attr in (("wordpress-plugin", "wordpress_plugins"), ("wordpress-theme", "wordpress_themes")):
         path = root / FILES[key]

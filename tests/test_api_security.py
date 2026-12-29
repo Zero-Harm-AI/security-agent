@@ -19,10 +19,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from security_agent.components import WebAppComponent
-from security_agent.components import api_auth as aa
-from security_agent.components.webapp import surface_scope_problems
-from security_agent.config import (
+from tests._helpers import fake_resolver, make_config, make_deps, report_file
+from zero_harm_ai_probe.components import WebAppComponent
+from zero_harm_ai_probe.components import api_auth as aa
+from zero_harm_ai_probe.components.webapp import surface_scope_problems
+from zero_harm_ai_probe.config import (
     DEFAULT_JWT_SECRETS,
     ApiIdentity,
     ApiLockoutProbe,
@@ -38,8 +39,7 @@ from security_agent.config import (
     Permissions,
     api_problems,
 )
-from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, make_deps, report_file
+from zero_harm_ai_probe.scope import ScopeError
 
 DOMAIN = "staging.example.com"
 STRONG_KEY = "k" * 48
@@ -536,7 +536,7 @@ def test_api_problems():
 
 
 def test_api_problems_for_tools(tmp_path):
-    from security_agent.config import ApiSchemathesis, ApiZapScan
+    from zero_harm_ai_probe.config import ApiSchemathesis, ApiZapScan
     text = " ".join(_problems(schemathesis=ApiSchemathesis(enabled=True, methods=["POST"]),
                               zap_api_scan=ApiZapScan(enabled=True, identity="nobody")))
     assert "schemathesis: needs openapi_spec" in text

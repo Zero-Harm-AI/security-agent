@@ -46,7 +46,7 @@ class RedactingFilter(logging.Filter):
         return True
 
 
-def build_logger(name: str = "security_agent", evidence_dir: str | None = None) -> logging.Logger:
+def build_logger(name: str = "zero_harm_ai_probe", evidence_dir: str | None = None) -> logging.Logger:
     """Return the named logger, (re)pointed at ``evidence_dir``.
 
     Loggers are process-wide singletons, so any handlers from an earlier call

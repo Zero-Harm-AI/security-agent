@@ -105,7 +105,7 @@ def _http_fetch(url: str, headers: dict[str, str], timeout: int) -> FetchResult:
     context = ssl.create_default_context()  # verifies the certificate and host name
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=context))
-    request = urllib.request.Request(url, headers={"User-Agent": "security-agent", **headers})  # noqa: S310
+    request = urllib.request.Request(url, headers={"User-Agent": "zero-harm-ai-probe", **headers})  # noqa: S310
     try:
         with opener.open(request, timeout=timeout) as resp:  # fixed https URL, checked above
             body = resp.read(MAX_RESPONSE_BYTES + 1)

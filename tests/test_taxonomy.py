@@ -5,10 +5,10 @@ from dataclasses import asdict
 
 import pytest
 
-from security_agent import taxonomy
-from security_agent._atlas_data import ATLAS_TACTICS, ATLAS_TECHNIQUES, ATLAS_VERSION
-from security_agent.components.base import Finding
-from security_agent.evidence import EvidenceStore, group_by_taxonomy
+from zero_harm_ai_probe import taxonomy
+from zero_harm_ai_probe._atlas_data import ATLAS_TACTICS, ATLAS_TECHNIQUES, ATLAS_VERSION
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.evidence import EvidenceStore, group_by_taxonomy
 
 # --- Finding.taxonomy ----------------------------------------------------------
 

@@ -323,7 +323,7 @@ def red_team_config(endpoint: LLMEndpoint, relay_url: str) -> dict[str, Any]:
     opts = endpoint.promptfoo
     attacker = attacker_provider(endpoint)
     return {
-        "description": f"security-agent C2: {endpoint.name}",
+        "description": f"zero-harm-ai-probe C2: {endpoint.name}",
         "prompts": ["{{prompt}}"],
         "targets": [{
             "id": "http",

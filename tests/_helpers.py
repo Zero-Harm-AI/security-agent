@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from security_agent.approval import ApprovalGate
-from security_agent.audit import build_logger
-from security_agent.config import EngagementConfig, Permissions, Scope
-from security_agent.evidence import EvidenceStore
-from security_agent.report_format import timestamped_reports
-from security_agent.scope import ScopeGuard
+from zero_harm_ai_probe.approval import ApprovalGate
+from zero_harm_ai_probe.audit import build_logger
+from zero_harm_ai_probe.config import EngagementConfig, Permissions, Scope
+from zero_harm_ai_probe.evidence import EvidenceStore
+from zero_harm_ai_probe.report_format import timestamped_reports
+from zero_harm_ai_probe.scope import ScopeGuard
 
 
 def report_file(evidence_dir):

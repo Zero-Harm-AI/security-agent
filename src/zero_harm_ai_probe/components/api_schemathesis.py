@@ -176,7 +176,7 @@ class SchemathesisCheck:
                             skip_patterns=api.skip_url_patterns)
         error: str | None = None
         proc: subprocess.CompletedProcess[str] | None = None
-        with proxy, tempfile.TemporaryDirectory(prefix="security-agent-st-") as workdir:
+        with proxy, tempfile.TemporaryDirectory(prefix="zero-harm-ai-probe-st-") as workdir:
             url = proxy.base_url + base.path.rstrip("/")
             spec = str(Path(api.openapi_spec or "").resolve())
             cmd = build_command(

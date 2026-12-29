@@ -2,8 +2,8 @@
 
 import logging
 
-from security_agent.approval import ActionRequest, ApprovalGate
 from tests._helpers import no_human
+from zero_harm_ai_probe.approval import ActionRequest, ApprovalGate
 
 
 def _req(**kw):

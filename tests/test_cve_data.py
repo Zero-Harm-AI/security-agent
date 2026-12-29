@@ -10,12 +10,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from security_agent import cve_data
-from security_agent.agent import main
-from security_agent.components.base import Finding
-from security_agent.components.vuln_scan import VulnScanComponent
-from security_agent.config import Permissions, VulnScan, vuln_scan_problems
 from tests._helpers import fake_resolver, make_config, make_deps
+from zero_harm_ai_probe import cve_data
+from zero_harm_ai_probe.agent import main
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.vuln_scan import VulnScanComponent
+from zero_harm_ai_probe.config import Permissions, VulnScan, vuln_scan_problems
 
 DOMAIN = "staging.example.com"
 

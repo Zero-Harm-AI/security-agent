@@ -188,7 +188,7 @@ The ZAP API scan uses `webapp.zap_command` and the default rule list in
 uv tool install --python 3.13 schemathesis
 ```
 
-Schemathesis 4 needs Python 3.11 or later. `security-agent --check` lists it
+Schemathesis 4 needs Python 3.11 or later. `zhai-probe --check` lists it
 when an API enables it. The integration was checked against Schemathesis
 4.36.0 (`--include-method`, `--max-redirects 0`, `--report junit`,
 `--report-junit-path`, `--generation-database none`); its JUnit report is

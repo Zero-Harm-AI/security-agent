@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from security_agent.components import tls_check
-from security_agent.components.base import Finding
-from security_agent.components.vuln_scan import ScanTarget, VulnScanComponent
-from security_agent.config import TLS_SCRIPTS, Permissions, VulnScan, vuln_scan_problems
 from tests._helpers import fake_resolver, make_config, make_deps
+from zero_harm_ai_probe.components import tls_check
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.vuln_scan import ScanTarget, VulnScanComponent
+from zero_harm_ai_probe.config import TLS_SCRIPTS, Permissions, VulnScan, vuln_scan_problems
 
 DOMAIN = "staging.example.com"
 

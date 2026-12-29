@@ -149,7 +149,7 @@ promptfoo is a Node CLI; Homebrew's formula brings a Node version it supports
 uv tool install --python 3.13 'garak==0.17.*'
 uv tool install --python 3.13 cisco-ai-mcp-scanner
 brew install promptfoo
-security-agent --check --config config/engagement.lab.yaml
+zhai-probe --check --config config/engagement.lab.yaml
 ```
 
 Without Homebrew, `npm install -g promptfoo@0.128` works with a supported

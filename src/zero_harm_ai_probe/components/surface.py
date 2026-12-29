@@ -82,7 +82,7 @@ def _http_fetch(url: str, headers: dict[str, str], timeout: int) -> FetchResult:
     if not url.startswith(f"https://{CERTSPOTTER_HOST}/"):
         raise ValueError(f"refusing to fetch {url!r}: not a fixed CT service URL")
     opener = urllib.request.build_opener(_NoRedirect())
-    request = urllib.request.Request(url, headers={"User-Agent": "security-agent", **headers})  # noqa: S310
+    request = urllib.request.Request(url, headers={"User-Agent": "zero-harm-ai-probe", **headers})  # noqa: S310
     try:
         with opener.open(request, timeout=timeout) as resp:  # fixed https URL, checked above
             body = resp.read(MAX_RESPONSE_BYTES + 1)

@@ -6,10 +6,10 @@ import logging
 
 import pytest
 
-from security_agent.agent import Agent
-from security_agent.approval import HUMAN_ONLY_STEPS, UNATTENDED_STEPS, ActionRequest, ApprovalGate
-from security_agent.config import ConfigError, EngagementConfig
 from tests._helpers import fake_resolver, make_config, no_human, report_file
+from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.approval import HUMAN_ONLY_STEPS, UNATTENDED_STEPS, ActionRequest, ApprovalGate
+from zero_harm_ai_probe.config import ConfigError, EngagementConfig
 
 
 class FakeScope:

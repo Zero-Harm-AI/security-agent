@@ -15,14 +15,14 @@ import subprocess
 
 import pytest
 
-from security_agent.agent import Agent
-from security_agent.components import discovery, infrastructure
-from security_agent.components.base import Finding
-from security_agent.components.discovery import DiscoveryComponent
-from security_agent.components.infrastructure import InfrastructureComponent
-from security_agent.config import Scope
-from security_agent.scope import ScopeGuard
 from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps, report_file, sequence_resolver
+from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.components import discovery, infrastructure
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.discovery import DiscoveryComponent
+from zero_harm_ai_probe.components.infrastructure import InfrastructureComponent
+from zero_harm_ai_probe.config import Scope
+from zero_harm_ai_probe.scope import ScopeGuard
 
 DOMAIN = "staging.example.com"
 # Answers a rebinding server might switch to: loopback, cloud metadata, a private

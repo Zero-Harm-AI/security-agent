@@ -12,10 +12,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from security_agent.agent import main
-from security_agent.components.base import Finding
-from security_agent.evidence import EvidenceStore
-from security_agent.report_format import (
+from zero_harm_ai_probe.agent import main
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.evidence import EvidenceStore
+from zero_harm_ai_probe.report_format import (
     fingerprint,
     normalize_title,
     report_filename,

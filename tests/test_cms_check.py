@@ -18,19 +18,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from security_agent import cms_data
-from security_agent.approval import UNATTENDED_STEPS
-from security_agent.components import cms_check, vuln_scan
-from security_agent.components.cms_check import (
+from tests._helpers import fake_resolver, make_config, make_deps
+from zero_harm_ai_probe import cms_data
+from zero_harm_ai_probe.approval import UNATTENDED_STEPS
+from zero_harm_ai_probe.components import cms_check, vuln_scan
+from zero_harm_ai_probe.components.cms_check import (
     Addon,
     addons_in_page,
     detect,
     popular_plugins,
     select_templates,
 )
-from security_agent.components.vuln_scan import VulnScanComponent
-from security_agent.config import Permissions, VulnScan, vuln_scan_problems
-from tests._helpers import fake_resolver, make_config, make_deps
+from zero_harm_ai_probe.components.vuln_scan import VulnScanComponent
+from zero_harm_ai_probe.config import Permissions, VulnScan, vuln_scan_problems
 
 DOMAIN = "staging.example.com"
 DB_SECRET = "s3cr3t-db-pass-value"
@@ -638,7 +638,7 @@ def test_joomla_says_extensions_have_no_release_data(tmp_path, sites):
 
 
 def test_from_report_needs_update_cms_data(capsys):
-    from security_agent.agent import main
+    from zero_harm_ai_probe.agent import main
     with pytest.raises(SystemExit):
         main(["--from-report", "r.json"])
     assert "--from-report needs --update-cms-data" in capsys.readouterr().err

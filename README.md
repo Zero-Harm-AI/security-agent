@@ -1,4 +1,7 @@
-# security-agent
+# zero-harm-ai-probe
+
+Formerly `security-agent`. The command is now `zhai-probe` and the Python
+package is `zero_harm_ai_probe`.
 
 Scaffolding for an **authorized, human-supervised** security testing agent.
 The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](docs/SECURITY-TESTING-ARCHITECTURE.md): the agent
@@ -33,7 +36,7 @@ supply-chain compromise or zero-days. See
 ## Layout
 
 ```
-security-agent/
+zero-harm-ai-probe/
 ├── pyproject.toml               # Package metadata, deps, console entry point
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
@@ -51,7 +54,7 @@ security-agent/
 │   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
 │   ├── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
 │   └── engagement.lab.unattended.yaml  # The same lab, high-impact steps pre-approved
-├── src/security_agent/
+├── src/zero_harm_ai_probe/
 │   ├── agent.py                 # Entry point / orchestrator
 │   ├── config.py                # Engagement config loading + validation
 │   ├── scope.py                 # ScopeGuard — fail-closed target gate
@@ -101,7 +104,7 @@ Linux. You do **not** need a Linux machine.
   - Each phase declares the tools it needs (`required_tools` on the
     component). At startup the agent prints a found/missing table for them and
     writes it to the audit log. A missing tool is a warning by default. Run
-    `security-agent --check` after setup to see the table without running
+    `zhai-probe --check` after setup to see the table without running
     anything.
   - **`garak`** and **`mcp-scanner`** (webapp phase, AI surface checks) are
     Python CLIs: `uv tool install --python 3.13 'garak==0.17.*'` and
@@ -165,21 +168,21 @@ be committed.
 ```bash
 # Check that the external tools the phases need (e.g. nmap) are installed.
 # Needs no config; exits 1 only if a *required* tool is missing:
-security-agent --check
-security-agent --check --strict          # treat every phase tool as required
+zhai-probe --check
+zhai-probe --check --strict          # treat every phase tool as required
 
 # Validate config + scope without running any phase:
-security-agent --config config/engagement.yaml --dry-run
+zhai-probe --config config/engagement.yaml --dry-run
 
 # Refuse to run if any tool a phase needs is missing:
-security-agent --config config/engagement.yaml --strict
+zhai-probe --config config/engagement.yaml --strict
 
 # Full run (phases with nothing configured are skipped):
-security-agent --config config/engagement.yaml
+zhai-probe --config config/engagement.yaml
 
 # Write the report, audit.log and tool output to another folder than the
 # config's reporting.evidence_dir (the run prints the report's path at the end):
-security-agent --config config/engagement.yaml --evidence-dir evidence/nightly
+zhai-probe --config config/engagement.yaml --evidence-dir evidence/nightly
 ```
 
 ## Test
@@ -265,7 +268,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   default, up to `max_requests`. It is high impact (step `nuclei_cve_scan`).
   One `lead` per CVE and host. With `version_check: true` it also matches the
   product versions from nmap and from `Server` / `X-Powered-By` headers against
-  a local copy of NVD's CVE data (`security-agent --update-cve-data DIR`); with
+  a local copy of NVD's CVE data (`zhai-probe --update-cve-data DIR`); with
   `tls_check: true` it runs nmap's TLS scripts (protocols, ciphers,
   certificate, Heartbleed and similar) on the in-scope TLS ports. See
   [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md). With `cms_check: true` it looks for
@@ -273,7 +276,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   version, the plugins and themes seen, exposed pages and listable user
   names, then runs nuclei's templates for the plugins found (step
   `nuclei_cms_scan`). Outdated themes and Drupal modules (with drupal.org's
-  Insecure marks) need local release data (`security-agent --update-cms-data
+  Insecure marks) need local release data (`zhai-probe --update-cms-data
   DIR`). Optionally (`cms_login_guessing`, off by default) it tries a short
   list of common passwords against the CMS login (WordPress, Drupal, Joomla)
   for those user names and reports any that work (step `cms_login_guessing`;

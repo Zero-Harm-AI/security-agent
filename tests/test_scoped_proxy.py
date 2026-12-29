@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from security_agent.pinned_http import Endpoint, PinnedClient, RateLimiter
-from security_agent.scoped_proxy import (
+from zero_harm_ai_probe.pinned_http import Endpoint, PinnedClient, RateLimiter
+from zero_harm_ai_probe.scoped_proxy import (
     MAX_REQUEST_BYTES,
     Route,
     ScopedProxy,

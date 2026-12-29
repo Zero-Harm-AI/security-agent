@@ -6,7 +6,7 @@ a Kubernetes CronJob, a ticketing or chat integration. That depends on each
 team's setup, so the agent leaves it to them and makes itself easy to run
 unattended instead:
 
-- one command: `security-agent --config engagement.yaml`;
+- one command: `zhai-probe --config engagement.yaml`;
 - clear exit codes (below);
 - a redacted report per run, `report-<UTC time>.json`, whose findings carry
   stable fingerprints, so the team's own tools can compare runs and alert on

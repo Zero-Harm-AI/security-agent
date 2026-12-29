@@ -24,7 +24,7 @@ class Finding:
     confidence: Confidence = "lead"
     evidence: dict[str, Any] = field(default_factory=dict)
     #: Optional AI risk taxonomy IDs, e.g. ``["OWASP-LLM01", "ASI01", "AML.T0051"]``.
-    #: Spellings are normalized and unknown IDs are kept; see ``security_agent.taxonomy``.
+    #: Spellings are normalized and unknown IDs are kept; see ``zero_harm_ai_probe.taxonomy``.
     taxonomy: list[str] = field(default_factory=list)
     #: True for a check's run summary ("Discovery scan completed: 4 open
     #: port(s)"). It is kept in the report and marked ``"summary": true`` so a
@@ -44,7 +44,7 @@ class Component(ABC):
     #: Human-readable phase name, used in logs and findings.
     phase: str = "base"
     #: Executables this phase shells out to, checked on PATH by the startup
-    #: preflight (see ``security_agent.tools``). Missing ones are a warning by
+    #: preflight (see ``zero_harm_ai_probe.tools``). Missing ones are a warning by
     #: default; the phase itself still records an inconclusive finding.
     required_tools: tuple[str, ...] = ()
 

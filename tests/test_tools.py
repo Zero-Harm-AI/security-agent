@@ -2,16 +2,16 @@
 
 import shutil
 
-from security_agent import agent as agent_mod
-from security_agent.agent import PHASES, Agent, main
-from security_agent.components import (
+from tests._helpers import fake_resolver, make_config
+from zero_harm_ai_probe import agent as agent_mod
+from zero_harm_ai_probe.agent import PHASES, Agent, main
+from zero_harm_ai_probe.components import (
     DiscoveryComponent,
     InfrastructureComponent,
     VulnScanComponent,
     WebAppComponent,
 )
-from security_agent.tools import check_tools, format_tool_table, tool_problems
-from tests._helpers import fake_resolver, make_config
+from zero_harm_ai_probe.tools import check_tools, format_tool_table, tool_problems
 
 
 def _which(found: dict[str, str]):

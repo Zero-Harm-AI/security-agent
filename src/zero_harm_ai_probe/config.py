@@ -873,9 +873,9 @@ class VulnScan:
     nuclei: bool = True
     #: Match product versions from nmap's -sV output and from Server /
     #: X-Powered-By headers (OpenSSL, Apache, nginx, PHP, ...) against the local
-    #: CVE data in ``cve_data`` (see ``security_agent.cve_data``).
+    #: CVE data in ``cve_data`` (see ``zero_harm_ai_probe.cve_data``).
     version_check: bool = False
-    #: Folder written by ``security-agent --update-cve-data DIR``.
+    #: Folder written by ``zhai-probe --update-cve-data DIR``.
     cve_data: str = ""
     #: For the version check, send one GET to each web service to read its
     #: Server and X-Powered-By headers.
@@ -904,7 +904,7 @@ class VulnScan:
     cms_severities: list[str] = field(default_factory=list)
     #: Cap on the CMS check's own requests per site (nuclei has ``max_requests``).
     cms_max_requests: int = 400
-    #: Folder written by ``security-agent --update-cms-data DIR``: latest releases of
+    #: Folder written by ``zhai-probe --update-cms-data DIR``: latest releases of
     #: WordPress plugins and themes and Drupal modules and themes (with drupal.org's
     #: Insecure marks), so add-ons can be marked outdated or insecure.
     cms_data: str = ""

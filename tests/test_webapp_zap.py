@@ -19,11 +19,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from security_agent.agent import Agent
-from security_agent.components import WebAppComponent, web_crawl, zap_passive
-from security_agent.components import webapp as webapp_module
-from security_agent.components.base import Finding
-from security_agent.config import (
+from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
+from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.components import WebAppComponent, web_crawl, zap_passive
+from zero_harm_ai_probe.components import webapp as webapp_module
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.config import (
     DEFAULT_SKIP_URL_PATTERNS,
     ConfigError,
     EngagementConfig,
@@ -31,9 +32,8 @@ from security_agent.config import (
     ZapActiveScan,
     webapp_problems,
 )
-from security_agent.pinned_http import RateLimiter
-from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
+from zero_harm_ai_probe.pinned_http import RateLimiter
+from zero_harm_ai_probe.scope import ScopeError
 
 DOMAIN = "staging.example.com"
 OUTSIDE = "evil.example.net"

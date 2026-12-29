@@ -2,7 +2,7 @@
 
 ## MITRE ATLAS Data
 
-`src/security_agent/_atlas_data.py` contains tactic and technique IDs and names
+`src/zero_harm_ai_probe/_atlas_data.py` contains tactic and technique IDs and names
 taken from [MITRE ATLAS Data](https://github.com/mitre-atlas/atlas-data), file
 `dist/v6/ATLAS-2026.10.yaml` (ATLAS release 2026.10).
 
@@ -32,7 +32,7 @@ limitations under the License.
 
 ## OWASP Top 10 lists
 
-`src/security_agent/taxonomy.py` lists the IDs and titles of the
+`src/zero_harm_ai_probe/taxonomy.py` lists the IDs and titles of the
 [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/) and the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/)
 (OWASP GenAI Security Project, CC BY-SA 4.0). Only the IDs and titles are used, for labeling.

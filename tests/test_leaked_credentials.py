@@ -10,8 +10,8 @@ import urllib.parse
 import pytest
 import yaml
 
-from security_agent.agent import Agent
-from security_agent.components.leaked_credentials import (
+from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.components.leaked_credentials import (
     EMAIL_PREFIX,
     HIBP_URL,
     PASSWORD_PREFIX,
@@ -22,8 +22,8 @@ from security_agent.components.leaked_credentials import (
     parse_range,
     sha1_hex,
 )
-from security_agent.components.surface import SurfaceComponent
-from security_agent.config import (
+from zero_harm_ai_probe.components.surface import SurfaceComponent
+from zero_harm_ai_probe.config import (
     ApiIdentity,
     ApiLogin,
     ApiTarget,

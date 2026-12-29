@@ -5,12 +5,12 @@ from datetime import datetime, timezone
 
 import pytest
 
-from security_agent import agent as agent_mod
-from security_agent import evidence as evidence_mod
-from security_agent.agent import Agent, main
-from security_agent.components.base import Finding
-from security_agent.scope import ScopeError
 from tests._helpers import fake_resolver, make_config, report_file, timestamped_reports
+from zero_harm_ai_probe import agent as agent_mod
+from zero_harm_ai_probe import evidence as evidence_mod
+from zero_harm_ai_probe.agent import Agent, main
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.scope import ScopeError
 
 
 def _agent(tmp_path, **kw) -> Agent:

@@ -459,7 +459,7 @@ class VulnScanComponent(Component):
             evidence["out_of_scope_services"] = dropped
         proxy = ScopedProxy(routes, methods=vs.methods, max_requests=plan.max_requests or vs.max_requests,
                             in_window=self.scope.in_time_window, allow_tunnels=True)
-        with proxy, tempfile.TemporaryDirectory(prefix="security-agent-nuclei-") as workdir:
+        with proxy, tempfile.TemporaryDirectory(prefix="zero-harm-ai-probe-nuclei-") as workdir:
             work = Path(workdir)
             targets_file = work / "targets.txt"
             targets_file.write_text("\n".join(scanned) + "\n")

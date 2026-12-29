@@ -20,17 +20,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from security_agent.agent import Agent
-from security_agent.approval import UNATTENDED_STEPS
-from security_agent.components import vuln_scan
-from security_agent.components.base import Finding
-from security_agent.components.vuln_scan import (
+from tests._helpers import fake_resolver, make_config, make_deps
+from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.approval import UNATTENDED_STEPS
+from zero_harm_ai_probe.components import vuln_scan
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.vuln_scan import (
     VulnScanComponent,
     build_command,
     collect_targets,
     discovered_service_urls,
 )
-from security_agent.config import (
+from zero_harm_ai_probe.config import (
     ApiTarget,
     ConfigError,
     EngagementConfig,
@@ -39,8 +40,7 @@ from security_agent.config import (
     WebAppScan,
     vuln_scan_problems,
 )
-from security_agent.scope import ScopeError
-from tests._helpers import fake_resolver, make_config, make_deps
+from zero_harm_ai_probe.scope import ScopeError
 
 DOMAIN = "staging.example.com"
 

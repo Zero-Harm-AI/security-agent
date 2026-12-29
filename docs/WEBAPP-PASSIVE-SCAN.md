@@ -132,7 +132,7 @@ port scan found, without listing each one:
   attack traffic or need details a port scan cannot find (API definitions,
   test logins, the chat format).
 
-`security-agent --check` checks for ZAP when this is on, even if no start
+`zhai-probe --check` checks for ZAP when this is on, even if no start
 URLs are listed.
 
 ## Installing ZAP
@@ -145,7 +145,7 @@ the `network` API, which arrived in 2.12). ZAP needs Java 17+.
 - **Linux:** the cross-platform package from zaproxy.org, then put `zap.sh`
   on `PATH` or set `zap_command` to its full path.
 
-`security-agent --check` lists ZAP (under the name in `zap_command`) when the
+`zhai-probe --check` lists ZAP (under the name in `zap_command`) when the
 engagement has start URLs or `include_discovered_services` is on. A missing ZAP is a warning by default: the phase
 records an inconclusive finding and sends nothing. Add it to `required_tools`
 or use `--strict` to make it blocking.

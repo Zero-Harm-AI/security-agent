@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from security_agent.components.base import Finding
-from security_agent.evidence import EvidenceStore
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.evidence import EvidenceStore
 
 
 def test_sensitive_keys_are_masked(tmp_path):
@@ -131,7 +131,7 @@ def test_phone_numbers_are_still_redacted(tmp_path, text):
 
 
 def test_scan_text_asks_the_library_for_a_person_threshold(tmp_path, monkeypatch):
-    import security_agent.evidence as evidence_mod
+    import zero_harm_ai_probe.evidence as evidence_mod
 
     calls = []
 

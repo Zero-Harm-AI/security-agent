@@ -5,10 +5,10 @@ import subprocess
 
 import pytest
 
-from security_agent.components import discovery
-from security_agent.components.discovery import DiscoveryComponent, parse_nmap_xml
-from security_agent.scope import ScopeError
 from tests._helpers import make_config, make_deps
+from zero_harm_ai_probe.components import discovery
+from zero_harm_ai_probe.components.discovery import DiscoveryComponent, parse_nmap_xml
+from zero_harm_ai_probe.scope import ScopeError
 
 NMAP_XML = """<?xml version="1.0"?>
 <nmaprun>

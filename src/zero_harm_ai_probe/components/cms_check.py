@@ -854,7 +854,7 @@ class CmsCheck:
             evidence["no_release_data"] = site.no_release_data[:MAX_COMPONENTS]
             evidence["no_release_data_note"] = (
                 "No latest-release data for these, so they cannot be marked outdated. Run "
-                f"security-agent --update-cms-data {self.vs.cms_data or 'DIR'} --from-report <this report>. "
+                f"zhai-probe --update-cms-data {self.vs.cms_data or 'DIR'} --from-report <this report>. "
                 "Paid and custom add-ons are not on wordpress.org or drupal.org.")
         if site.cms == "joomla":
             evidence["joomla_note"] = ("Joomla extensions are listed without versions or outdated checks: "
@@ -1187,7 +1187,7 @@ class CmsCheck:
                           "note": "To run them, add their severities to vuln_scan.cms_severities "
                                   "(templates excluded by tag stay excluded)."})]
         targets = [t for t, rels in per_site if rels & set(chosen)]
-        with tempfile.TemporaryDirectory(prefix="security-agent-cms-templates-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="zero-harm-ai-probe-cms-templates-") as tmp:
             folder = Path(tmp) / "templates"
             for rel in chosen:
                 dest = folder / rel

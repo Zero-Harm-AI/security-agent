@@ -540,7 +540,7 @@ class ScopedProxy:
         # The header line is needed: nuclei's raw client (rawhttp) peeks 5 bytes after
         # the status line to skip repeated status lines, and with only "\r\n" left it
         # waits forever and never sends its request.
-        h.wfile.write(b"HTTP/1.1 200 Connection established\r\nProxy-Agent: security-agent\r\n\r\n")
+        h.wfile.write(b"HTTP/1.1 200 Connection established\r\nProxy-Agent: zero-harm-ai-probe\r\n\r\n")
         upstream: socket.socket | None = None
         pump: threading.Thread | None = None
         closing = threading.Event()  # Set once this thread owns the rest of the reply stream.

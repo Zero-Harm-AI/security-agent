@@ -4,7 +4,7 @@ import textwrap
 
 import pytest
 
-from security_agent.config import ConfigError, EngagementConfig, Permissions, Scope
+from zero_harm_ai_probe.config import ConfigError, EngagementConfig, Permissions, Scope
 
 
 def _cfg(**overrides):
@@ -72,9 +72,9 @@ def test_lab_config_is_valid_and_loopback_only():
     import ipaddress
     from pathlib import Path
 
-    from security_agent.components.webapp import surface_scope_problems
-    from security_agent.config import endpoint_host
-    from security_agent.scope import ScopeGuard
+    from zero_harm_ai_probe.components.webapp import surface_scope_problems
+    from zero_harm_ai_probe.config import endpoint_host
+    from zero_harm_ai_probe.scope import ScopeGuard
 
     lab = Path(__file__).resolve().parents[1] / "config" / "engagement.lab.yaml"
     cfg = EngagementConfig.load(lab)
@@ -109,8 +109,8 @@ def test_lab_unattended_config_matches_lab_and_pre_approves_without_a_terminal()
     """config/engagement.lab.unattended.yaml is the lab config, runnable with nobody at the terminal."""
     from pathlib import Path
 
-    from security_agent.approval import HUMAN_ONLY_STEPS, ActionRequest, ApprovalGate
-    from security_agent.scope import ScopeGuard
+    from zero_harm_ai_probe.approval import HUMAN_ONLY_STEPS, ActionRequest, ApprovalGate
+    from zero_harm_ai_probe.scope import ScopeGuard
 
     config_dir = Path(__file__).resolve().parents[1] / "config"
     lab = EngagementConfig.load(config_dir / "engagement.lab.yaml")

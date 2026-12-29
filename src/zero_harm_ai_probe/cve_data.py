@@ -7,7 +7,7 @@ A service often names the software it runs and the libraries under it:
 (National Vulnerability Database), so a vulnerable library such as OpenSSL is
 reported even when no probe can reach it.
 
-The CVE data lives in a local folder written by ``security-agent
+The CVE data lives in a local folder written by ``zhai-probe
 --update-cve-data DIR``. That command is the only step that goes online: it
 asks the NVD API for the CVEs of each product in ``PRODUCTS`` (it sends only
 those product names, never anything about a target). Scans then match offline
@@ -271,7 +271,7 @@ def load(directory: str | Path) -> CveData:
     root = Path(directory).expanduser()
     manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
-        raise ValueError(f"{root / MANIFEST} is not a security-agent CVE data manifest")
+        raise ValueError(f"{root / MANIFEST} is not a zero-harm-ai-probe CVE data manifest")
     by_product: dict[str, list[dict[str, Any]]] = {}
     missing: list[str] = []
     for product in PRODUCTS:
@@ -300,7 +300,7 @@ Fetch = Callable[[str, dict[str, str]], dict[str, Any]]
 
 
 def _http_fetch(url: str, headers: dict[str, str]) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"User-Agent": "security-agent", **headers})  # noqa: S310
+    request = urllib.request.Request(url, headers={"User-Agent": "zero-harm-ai-probe", **headers})  # noqa: S310
     with urllib.request.urlopen(request, timeout=120) as resp:  # noqa: S310 - fixed https NVD URL
         return json.loads(resp.read().decode("utf-8"))
 

@@ -22,19 +22,6 @@ from pathlib import Path
 
 import pytest
 
-from security_agent.components import ai_llm, ai_promptfoo
-from security_agent.config import (
-    DEFAULT_PROMPTFOO_PLUGINS,
-    DEFAULT_PROMPTFOO_STRATEGIES,
-    AISurfaces,
-    ConfigError,
-    EngagementConfig,
-    LLMEndpoint,
-    PromptfooOptions,
-    ai_surface_problems,
-    parse_response_field,
-)
-from security_agent.pinned_http import Response
 from tests._helpers import fake_resolver
 from tests.test_webapp_ai import (
     DOMAIN,
@@ -47,6 +34,19 @@ from tests.test_webapp_ai import (
     _Server,
     _which,
 )
+from zero_harm_ai_probe.components import ai_llm, ai_promptfoo
+from zero_harm_ai_probe.config import (
+    DEFAULT_PROMPTFOO_PLUGINS,
+    DEFAULT_PROMPTFOO_STRATEGIES,
+    AISurfaces,
+    ConfigError,
+    EngagementConfig,
+    LLMEndpoint,
+    PromptfooOptions,
+    ai_surface_problems,
+    parse_response_field,
+)
+from zero_harm_ai_probe.pinned_http import Response
 
 ATTACKER = "http://127.0.0.1:11434/v1"
 

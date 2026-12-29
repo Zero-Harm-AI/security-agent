@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from .api_auth import ApiAuthCheck
     from .base import Component
 
-POLICY = "security-agent-injection"
+POLICY = "zero-harm-ai-probe-injection"
 #: CWEs of injection and XSS weaknesses (OWASP Top 10:2025 A05 Injection).
 INJECTION_CWES = {
     "74", "77", "78", "79", "80", "89", "90", "91", "93", "94", "95", "96", "97", "113", "643", "917", "943",
@@ -229,7 +229,7 @@ def virtual_har(entries: list[dict[str, Any]], routes: dict[str, Route]) -> dict
         headers = e["request"]["headers"]
         e["request"]["headers"] = [h if h["name"].lower() != "host" else host for h in headers]
         out.append(e)
-    creator = {"name": "security-agent", "version": "0.1"}
+    creator = {"name": "zero-harm-ai-probe", "version": "0.1"}
     return {"log": {"version": "1.2", "creator": creator, "entries": out}}
 
 

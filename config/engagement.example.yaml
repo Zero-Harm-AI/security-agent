@@ -129,7 +129,7 @@ vuln_scan:
   max_requests: 10000        # about 3,600 per web service with these tags and severities
   nuclei: true               # the nuclei CVE templates above (high impact)
   version_check: false       # match versions from nmap and Server headers against NVD data
-  cve_data: ""               # folder written by: security-agent --update-cve-data DIR
+  cve_data: ""               # folder written by: zhai-probe --update-cve-data DIR
   fetch_headers: true        # version check: one GET per web service for Server / X-Powered-By
   tls_check: false           # nmap TLS scripts (protocols, ciphers, certificate, Heartbleed)
   # CMS check (docs/CMS-CHECKS.md): one GET per web service to find WordPress,
@@ -139,7 +139,7 @@ vuln_scan:
   cms_nuclei: true           # nuclei templates for the add-ons found (high impact: nuclei_cms_scan)
   cms_severities: []         # severities of those templates; empty: the same as severities
   cms_max_requests: 400      # the CMS check's own requests per site
-  cms_data: ""               # latest releases of themes and Drupal modules: security-agent --update-cms-data DIR
+  cms_data: ""               # latest releases of themes and Drupal modules: zhai-probe --update-cms-data DIR
   # Weak-password check (WordPress, Drupal, Joomla logins): try a short list of
   # common passwords for the user names the CMS check listed, and report any
   # that work. Off by default. Sends real login POSTs that could lock an

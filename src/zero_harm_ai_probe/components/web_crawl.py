@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from ..scope import PinnedTarget
     from .base import Component
 
-USER_AGENT = "security-agent-crawler/0.1 (authorized security assessment)"
+USER_AGENT = "zero-harm-ai-probe-crawler/0.1 (authorized security assessment)"
 MAX_URL_LENGTH = 2048
 #: Out-of-scope hosts and URLs kept as examples in the evidence.
 MAX_EXAMPLES = 50
@@ -174,7 +174,7 @@ class CrawlResult:
     def har(self) -> dict[str, Any]:
         return {"log": {
             "version": "1.2",
-            "creator": {"name": "security-agent", "version": "0.1"},
+            "creator": {"name": "zero-harm-ai-probe", "version": "0.1"},
             "entries": self.har_entries,
         }}
 

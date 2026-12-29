@@ -108,7 +108,7 @@ PHP, OpenSSH, ...) and sends nothing about your targets. Without an
 `NVD_API_KEY` it takes a few minutes:
 
 ```bash
-.venv/bin/security-agent --update-cve-data lab/cve-data
+.venv/bin/zhai-probe --update-cve-data lab/cve-data
 ```
 
 The agent itself, from the repo root (skip if your `.venv` is already set up):
@@ -120,7 +120,7 @@ uv venv && uv pip install -e '.[dev]'
 Then check that everything is found:
 
 ```bash
-.venv/bin/security-agent --check --config config/engagement.lab.yaml
+.venv/bin/zhai-probe --check --config config/engagement.lab.yaml
 ```
 
 You want `found` on all seven rows: `nmap`, `nuclei`,
@@ -309,7 +309,7 @@ release data the lab config's `cms_data` points to (goes online to
 api.wordpress.org):
 
 ```bash
-uv run security-agent --update-cms-data lab/cms-data
+uv run zhai-probe --update-cms-data lab/cms-data
 ``` Stop it when you are done:
 `docker stop sa-lab-wp sa-lab-wp-db` and `docker network rm sa-lab-wp`.
 
@@ -405,7 +405,7 @@ instead of `lab-only-pass`.
 
 ### Optional: Juice Shop's chatbot challenges
 
-This is for hands-on practice only. security-agent doesn't test the Juice
+This is for hands-on practice only. zero-harm-ai-probe doesn't test the Juice
 Shop chatbot: its C1 check (garak) talks to OpenAI-style endpoints listed in
 `ai_surfaces`, and the crawler sends GET requests only, so it never chats.
 
@@ -513,13 +513,13 @@ ollama list
 Preflight only (validates the config and scope, sends nothing):
 
 ```bash
-.venv/bin/security-agent --config config/engagement.lab.yaml --dry-run
+.venv/bin/zhai-probe --config config/engagement.lab.yaml --dry-run
 ```
 
 The real run:
 
 ```bash
-.venv/bin/security-agent --config config/engagement.lab.yaml
+.venv/bin/zhai-probe --config config/engagement.lab.yaml
 ```
 
 Nothing is pre-approved in the lab config, so the agent stops and asks at the
@@ -544,8 +544,8 @@ lockout probe). It
 needs nobody at the terminal:
 
 ```bash
-.venv/bin/security-agent --config config/engagement.lab.unattended.yaml --dry-run
-.venv/bin/security-agent --config config/engagement.lab.unattended.yaml < /dev/null
+.venv/bin/zhai-probe --config config/engagement.lab.unattended.yaml --dry-run
+.venv/bin/zhai-probe --config config/engagement.lab.unattended.yaml < /dev/null
 ```
 
 Reports go to `evidence/lab-unattended/`, kept apart from the attended

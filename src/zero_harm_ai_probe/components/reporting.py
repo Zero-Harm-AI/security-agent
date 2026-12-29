@@ -8,7 +8,7 @@ The orchestrator runs it even when an earlier phase aborts the run.
 Each run writes a new ``report-<UTC time>.json``; earlier reports are kept.
 The agent does not compare runs: each finding's ``fingerprint`` and the
 report's ``incomplete_checks`` let other tools do it (see
-``security_agent.report_format``).
+``zero_harm_ai_probe.report_format``).
 """
 
 from __future__ import annotations

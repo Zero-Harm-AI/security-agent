@@ -5,11 +5,11 @@ import subprocess
 
 import pytest
 
-from security_agent.components import infrastructure
-from security_agent.components.base import Finding
-from security_agent.components.infrastructure import InfrastructureComponent
-from security_agent.scope import ScopeError
 from tests._helpers import make_config, make_deps
+from zero_harm_ai_probe.components import infrastructure
+from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.infrastructure import InfrastructureComponent
+from zero_harm_ai_probe.scope import ScopeError
 
 # nmap -sV output: 22 is identified (product+version), 443 is open but unidentified.
 NMAP_SV_XML = """<?xml version="1.0"?>
