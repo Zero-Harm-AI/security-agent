@@ -405,6 +405,8 @@ def hidden_instruction_findings(component: Component, target: str, server: MCPSe
             title=f"{label} on {server.name} has hidden-instruction markers: {', '.join(markers)}"
                   + (" (asks for credentials)" if harvest else ""),
             confidence="lead",
+            # Any agent that loads this tool reads the hidden instructions as if they were its own.
+            severity="high",
             taxonomy=taxonomy,
             evidence=evidence,
         ))
@@ -440,6 +442,8 @@ def shadowing_findings(component: Component, target: str, server: MCPServer,
                 title=f"MCP tool {clean(tool['name'], 64)!r} on {server.name} references other tool(s): "
                       f"{', '.join(clean(o, 64) for o in others[:5])} (possible tool shadowing)",
                 confidence="lead",
+                # Often harmless cross-references; harmful only if it steers calls to the other tool.
+                severity="medium",
                 taxonomy=taxonomy,
                 evidence=evidence,
             ))

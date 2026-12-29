@@ -85,7 +85,7 @@ def _report(*records, **kw):
 def _hostile_report():
     record = _record(
         title=f"Title {EVIL}", confidence="confirmed", phase=f"phase{EVIL}", target=f"t{EVIL}",
-        taxonomy=[f"OWASP-LLM01{EVIL}"], fingerprint=EVIL,
+        taxonomy=[f"OWASP-LLM01{EVIL}"], fingerprint=EVIL, severity="high", severity_source=EVIL,
         evidence={
             f"key{EVIL}": f"value{EVIL}", "note": f"note {EVIL}", "advice": f"advice {EVIL}",
             "multi": f"line one\n{EVIL}\nline three", "json_body": '{"a": "' + EVIL + '"}\n',
@@ -157,8 +157,11 @@ def test_direction_controls_and_control_characters_are_shown_escaped():
     (_record(evidence={"severity": "unknown"}), None),
     (_record(evidence={"severity": 5}), None),
     (_record(), None),
+    # The report's own field wins; older reports fall back to the tool's rating.
+    (_record(severity="high", severity_source="zhai-probe", evidence={"severity": "low"}), "high"),
+    (_record(severity=None, evidence={"severity": "low"}), "low"),
 ])
-def test_severity_comes_only_from_the_tool(record, expected):
+def test_severity_from_the_report_or_the_tool(record, expected):
     assert severity_of(record) == expected
 
 
@@ -203,6 +206,15 @@ def test_long_lists_and_text_are_cut_with_a_note():
     assert "500 more characters in the JSON report" in page
     # A list of records becomes a table, with short lists inline.
     assert "<th>CVSS</th><th>CWE</th>" in page.replace("<th>ID</th>", "") and "CWE-22, CWE-787" in page
+
+
+def test_card_says_who_rated_the_severity():
+    page = render_html(_report(
+        _record("Own check", severity="high", severity_source="zhai-probe"),
+        _record("Tool check", severity="medium", severity_source="nuclei"),
+        _record("Unrated", severity=None, severity_source=None)))
+    assert "severity rated by zhai-probe" in page and "severity from nuclei" in page
+    assert page.count("severity rated by") + page.count("severity from") == 2
 
 
 def test_unscanned_report_carries_a_warning():

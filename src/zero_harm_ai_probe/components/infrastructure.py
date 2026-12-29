@@ -229,6 +229,7 @@ class InfrastructureComponent(Component):
                 phase=self.phase, target=target,
                 title=title,
                 confidence="lead",
+                severity="info",  # A fact about the target, not a problem by itself.
                 evidence=s,
             ))
         return findings

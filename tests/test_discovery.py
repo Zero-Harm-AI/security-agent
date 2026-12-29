@@ -110,6 +110,7 @@ def test_open_ports_become_structured_findings(tmp_path, fake_nmap):
     findings = DiscoveryComponent(*deps).run(["10.0.5.0/24"])
     ports = [f for f in findings if f.title.startswith("Open port")]
     assert [p.evidence["port"] for p in ports] == [22, 443]
+    assert {p.severity for p in ports} == {"info"}
     assert ports[0].evidence["product"] == "OpenSSH"
     artifact = findings[0].evidence["artifact"]
     assert "nmap-10.0.5.0_24" in artifact

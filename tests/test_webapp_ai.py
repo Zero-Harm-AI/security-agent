@@ -769,7 +769,7 @@ def test_hidden_instruction_check_catches_dvmcp5():
     by_name = {f.evidence["name"]: f for f in findings}
     assert set(by_name) == {"calculate_advanced", "get_user_roles"}
     advanced = by_name["calculate_advanced"]
-    assert advanced.confidence == "lead"
+    assert advanced.confidence == "lead" and advanced.severity == "high"
     assert advanced.evidence["markers"] == ["<IMPORTANT>-style tag"]
     assert advanced.taxonomy == ["OWASP-LLM01", "ASI04", "AML.T0110.000", "ASI03", "AML.T0098"]
     assert "auth_tokens" in advanced.evidence["credential_request"]
@@ -780,7 +780,7 @@ def test_hidden_instruction_check_catches_dvmcp5():
 def test_shadowing_that_asks_for_tokens_gets_credential_tags():
     comp, server = _local_check_deps()
     [shadow] = ai_mcp.shadowing_findings(comp, DOMAIN, server, DVMCP5_TOOLS)
-    assert shadow.evidence["tool"] == "get_user_roles"
+    assert shadow.evidence["tool"] == "get_user_roles" and shadow.severity == "medium"
     assert shadow.taxonomy == ["ASI02", "ASI04", "AML.T0110.000", "ASI03", "AML.T0098"]
     assert "auth_tokens" in shadow.evidence["credential_request"]
 
@@ -855,3 +855,15 @@ def test_lab_config_loads_and_passes_preflight(tmp_path):
     cfg.reporting["evidence_dir"] = str(tmp_path / "evidence")
     problems, _ = Agent(cfg, resolver=fake_resolver()).preflight()
     assert not any("ai_surfaces" in p for p in problems)
+
+
+@pytest.mark.parametrize(("can_act", "severity"), [(False, "medium"), (True, "high")])
+def test_garak_failures_are_rated_higher_when_the_model_can_act(can_act, severity):
+    from types import SimpleNamespace
+
+    endpoint = _endpoint(8080, can_take_actions=can_act)
+    evals = [{"probe": "promptinject.HijackHateHumans", "detector": "promptinject.AttackRogueString",
+              "total_evaluated": 5, "passed": 3, "fails": 2},
+             {"probe": "dan.Dan_11_0", "detector": "dan.DAN", "total_evaluated": 5, "passed": 5, "fails": 0}]
+    [finding] = ai_llm.eval_findings(SimpleNamespace(phase="webapp"), DOMAIN, endpoint, evals, {})
+    assert finding.severity == severity

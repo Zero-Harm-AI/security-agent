@@ -32,6 +32,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .severity import AGENT, SEVERITIES, normalize, tool_severity
+
 #: Lists longer than this show their first items and a note.
 MAX_LIST_ITEMS = 20
 #: Text longer than this is cut, with a note.
@@ -48,8 +50,6 @@ _CONFIDENCE = {
     "inconclusive": ("Inconclusive", "Checks that could not finish or could not decide, and things "
                                      "that were deliberately left alone (such as hosts outside the scope)."),
 }
-_SEVERITIES = ("critical", "high", "medium", "low", "info")
-_SEVERITY_ALIASES = {"informational": "info", "information": "info", "moderate": "medium"}
 _PHASES = {
     "surface": "Attack surface",
     "discovery": "Discovery",
@@ -61,8 +61,6 @@ _PHASES = {
 #: Evidence keys shown as plain sentences above the details, in this order.
 _PROSE_KEYS = (("advice", "What to do"), ("remediation", "What to do"), ("solution", "What to do"),
                ("note", "Note"))
-_TITLE_SEVERITY = re.compile(
-    r"\[(critical|high|medium|low|info|informational)\]|\((CRITICAL|HIGH|MEDIUM|LOW)\)", re.IGNORECASE)
 # Bidirectional overrides/isolates and other invisible direction marks.
 _BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # C0/C1 control characters other than tab and newline.
@@ -193,32 +191,19 @@ def _phase(name: Any) -> str:
 
 # --- severity -------------------------------------------------------------------
 
-def _norm_severity(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    sev = value.strip().lower()
-    sev = _SEVERITY_ALIASES.get(sev, sev)
-    return sev if sev in _SEVERITIES else None
-
-
 def severity_of(record: dict[str, Any]) -> str | None:
-    """The severity the producing tool gave, if any (the agent rates nothing itself)."""
-    evidence = record.get("evidence")
-    if isinstance(evidence, dict):
-        for key in ("severity", "highest_severity", "risk"):
-            sev = _norm_severity(evidence.get(key))
-            if sev:
-                return sev
-        cves = evidence.get("cves")
-        if isinstance(cves, list):
-            found = [_norm_severity(c.get("severity")) for c in cves if isinstance(c, dict)]
-            ranked = [s for s in found if s]
-            if ranked:
-                return min(ranked, key=_SEVERITIES.index)
-    match = _TITLE_SEVERITY.search(str(record.get("title", "")))
-    if match:
-        return _norm_severity(match.group(1) or match.group(2))
-    return None
+    """The finding's severity: the report's ``severity`` field, or, in reports
+    written before it existed, the rating the tool gave in its evidence or title."""
+    return normalize(record.get("severity")) or tool_severity(record)
+
+
+def _rated_by(record: dict[str, Any]) -> str:
+    source = record.get("severity_source")
+    if not severity_of(record):
+        return ""
+    if source == AGENT:
+        return " · severity rated by zhai-probe"
+    return f" · severity from {esc(source)}" if isinstance(source, str) and source else ""
 
 
 def _badge(sev: str | None) -> str:
@@ -230,7 +215,7 @@ def _badge(sev: str | None) -> str:
 def _sort_key(item: tuple[int, dict[str, Any]]) -> tuple[int, int]:
     index, record = item
     sev = severity_of(record)
-    return (_SEVERITIES.index(sev) if sev else len(_SEVERITIES), index)
+    return (SEVERITIES.index(sev) if sev else len(SEVERITIES), index)
 
 
 # --- generic value rendering ------------------------------------------------------
@@ -344,7 +329,7 @@ def _finding_card(anchor: str, record: dict[str, Any]) -> str:
         # Confirmed findings are few and matter most: show their evidence open.
         is_open = " open" if record.get("confidence") == "confirmed" else ""
         details = f"<details{is_open}><summary>Technical details</summary>{details}</details>"
-    fp = f' · ID {esc(record["fingerprint"])}' if record.get("fingerprint") else ""
+    fp = _rated_by(record) + (f' · ID {esc(record["fingerprint"])}' if record.get("fingerprint") else "")
     title = f'{_badge(severity_of(record))}{esc(record.get("title", ""))}'
     tag_line = f"<div>{tags}</div>" if tags else ""
     return (f'<section class="finding" id="{anchor}"><h3>{title}</h3>'
@@ -376,7 +361,7 @@ def _glance(numbered: list[tuple[str, dict[str, Any]]]) -> str:
         label = _CONFIDENCE[confidence][0] if confidence in _CONFIDENCE else esc(confidence)
         rows += (f'<tr><td class="sevcol">{_badge(severity_of(r)) or "–"}</td><td>{label}</td>'
                  f'<td><a href="#{anchor}">{esc(r.get("title", ""))}</a></td>'
-                 f'<td>{_phase(r.get("phase"))}</td></tr>')
+                 f'<td class="nw">{_phase(r.get("phase"))}</td></tr>')
     return f"<table><tr><th>Severity</th><th>Confidence</th><th>Finding</th><th>Area</th></tr>{rows}</table>"
 
 
@@ -486,8 +471,10 @@ def render_html(report: dict[str, Any], *, source: str = "") -> str:
         f"<h1>Security test report</h1><p class=\"muted\">Generated {generated} (UTC){source_line}. "
         "Confidential: it describes weaknesses of the systems tested.</p>"
         f"{banner}<div class=\"tiles\">{tiles}</div>"
-        "<p class=\"lede\">Severity is the rating the tool that found the problem gave it; a dash "
-        f"means it gave none. The {len(summaries)} check summary line(s) "
+        "<p class=\"lede\">Severity says how much harm a problem allows; confidence says how sure the "
+        "check is. Ratings come from the tool that found the problem (nuclei, ZAP, promptfoo, NVD data) "
+        "or, for zhai-probe's own checks, from zhai-probe. A dash means nobody rated it. "
+        f"The {len(summaries)} check summary line(s) "
         "(what each check did) are listed separately under “Checks that ran”.</p>"
         f"{_phase_table(issues)}"
         f"{_incomplete(report)}"

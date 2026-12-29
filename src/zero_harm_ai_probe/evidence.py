@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 from .report_format import fingerprint, report_filename
+from .severity import rate
 from .taxonomy import describe, framework_of
 
 # --- Optional content-scanning backend: zero-harm-ai-detectors ---------------
@@ -265,6 +266,7 @@ class EvidenceStore:
         records = self.to_dicts()
         for r in records:
             r["fingerprint"] = fingerprint(r)
+            r["severity"], r["severity_source"] = rate(r)
         # The title patterns are written by the agent, not taken from the target,
         # and must stay as they are to match; reasons and targets are redacted
         # like the findings they describe.

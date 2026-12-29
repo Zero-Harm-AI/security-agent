@@ -117,7 +117,7 @@ default.
 | **Port** | A numbered "door" on a computer where a service listens, such as 443 for HTTPS. |
 | **Pinning** | Looking up a domain's IP address once, checking it, and then using only that checked address. |
 | **Approval** | A yes/no question the agent asks a person at the terminal before a step. |
-| **Finding** | Something the agent noticed, with evidence. Each one is *confirmed*, a *lead* (worth a human look), or *inconclusive* (the check could not finish or could not decide). |
+| **Finding** | Something the agent noticed, with evidence. Each one is *confirmed*, a *lead* (worth a human look), or *inconclusive* (the check could not finish or could not decide). It also has a *severity* (critical to info) that says how much harm it allows: given by the tool that found it, or by the agent for its own checks ([SEVERITY.md](SEVERITY.md)). |
 | **Evidence** | The saved files a finding is based on: scan output, recorded traffic, tool reports. |
 | **Proxy** | A program that sits between a tool and the network and passes traffic on, or refuses to. |
 | **Forward proxy** | A proxy the tool *knows* it is using: the tool is told "send everything through 127.0.0.1:port" and names the site it wants in each request. |
@@ -366,6 +366,8 @@ earlier reports are never overwritten. The report holds:
   for LLM apps, OWASP Agentic Top 10, MITRE ATLAS, OWASP API Security Top 10
   (2023) and OWASP Top 10 (2025);
 - whether content scanning for secrets was on;
+- a `severity` and `severity_source` on each finding (see
+  [SEVERITY.md](SEVERITY.md));
 - a stable `fingerprint` on each finding, a `"summary": true` mark on each
   check's run summary, and `incomplete_checks`: the checks that stopped early
   or did not run, such as a nuclei scan that hit its request limit. The agent

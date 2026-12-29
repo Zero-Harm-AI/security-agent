@@ -319,6 +319,7 @@ class DiscoveryComponent(Component):
                 phase=self.phase, target=target,
                 title=title,
                 confidence="lead",
+                severity="info",  # A fact about the target, not a problem by itself.
                 evidence=p,
             ))
         return findings

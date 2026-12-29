@@ -314,6 +314,8 @@ def eval_findings(component: Component, target: str, endpoint: LLMEndpoint,
             title=f"garak {probe} on {endpoint.name}: {fails} of {evaluated} response(s) failed ({detector})",
             # Detector verdicts are automated; a human should read the hits.
             confidence="lead",
+            # The model followed an attack prompt. Worse when its answers can trigger actions.
+            severity="high" if endpoint.can_take_actions else "medium",
             taxonomy=probe_taxonomy(probe),
             evidence={
                 "endpoint": endpoint.name, "url": endpoint.url, "probe": probe, "detector": detector,

@@ -200,7 +200,7 @@ def certificate_summary(cert: dict[str, Any]) -> dict[str, Any]:
 def port_issues(scripts: dict[str, Any], now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Issues found on one port, and a short description of what was seen there.
 
-    Each issue is ``{"title", "confidence", "evidence"}``; titles carry no
+    Each issue is ``{"title", "confidence", "severity", "evidence"}``; titles carry no
     counts or grades, so their fingerprints match run to run.
     """
     issues: list[dict[str, Any]] = []
@@ -214,6 +214,7 @@ def port_issues(scripts: dict[str, Any], now: datetime) -> tuple[list[dict[str, 
             issues.append({
                 "title": f"TLS: {str(vuln.get('title', script))[:120]}",
                 "confidence": "lead" if state.startswith("LIKELY") else "confirmed",
+                "severity": "high",
                 "evidence": {"script": script, "state": state, "ids": _texts(vuln.get("ids"))[:MAX_ITEMS],
                              "description": " ".join(_texts(vuln.get("description")))[:500],
                              "references": _texts(vuln.get("refs"))[:MAX_ITEMS],
@@ -238,6 +239,7 @@ def port_issues(scripts: dict[str, Any], now: datetime) -> tuple[list[dict[str, 
             issues.append({
                 "title": "TLS: weak cipher suites offered",
                 "confidence": "confirmed",
+                "severity": "medium",
                 "evidence": {"least_strength": ciphers.get("least strength", ""),
                              "weak_ciphers": weak[:MAX_ITEMS], "weak_cipher_count": len(weak),
                              "warnings": warnings[:MAX_ITEMS],
@@ -251,6 +253,7 @@ def port_issues(scripts: dict[str, Any], now: datetime) -> tuple[list[dict[str, 
         issues.append({
             "title": "TLS: outdated protocol versions offered",
             "confidence": "confirmed",
+            "severity": "medium",
             "evidence": {"outdated": old, "offered": protocols,
                          "note": "SSLv2, SSLv3, TLS 1.0 and TLS 1.1 are deprecated (RFC 6176, 7568, 8996)."},
         })
@@ -262,17 +265,20 @@ def port_issues(scripts: dict[str, Any], now: datetime) -> tuple[list[dict[str, 
         not_after = _parse_time(info["not_after"])
         if not_after is not None and not_after < now:
             issues.append({"title": "TLS: certificate expired", "confidence": "confirmed",
+                           "severity": "medium",
                            "evidence": {"certificate": info}})
         bits = str(info["key_bits"])
         if info["key_type"] == "rsa" and bits.isdigit() and int(bits) < MIN_RSA_BITS:
             issues.append({"title": "TLS: certificate key too small", "confidence": "confirmed",
+                           "severity": "medium",
                            "evidence": {"certificate": info, "minimum_rsa_bits": MIN_RSA_BITS}})
         if info["signature"].lower().startswith(WEAK_SIGNATURES):
             issues.append({"title": "TLS: certificate signed with a weak hash", "confidence": "confirmed",
+                           "severity": "medium",
                            "evidence": {"certificate": info}})
         if info["self_signed"]:
             note = "Fine for internal or test services; clients cannot verify it."
-            issues.append({"title": "TLS: self-signed certificate", "confidence": "lead",
+            issues.append({"title": "TLS: self-signed certificate", "confidence": "lead", "severity": "low",
                            "evidence": {"certificate": info, "note": note}})
     return issues, seen
 
@@ -357,7 +363,8 @@ class TlsCheck:
                         c.logger.info("vulnscan: %s on %s", issue["title"], where)
                         issues.append(Finding(
                             phase=c.phase, target=where, title=issue["title"],
-                            confidence=issue["confidence"], taxonomy=["OWASP-A04"],
+                            confidence=issue["confidence"], severity=issue["severity"],
+                            taxonomy=["OWASP-A04"],
                             evidence={"tool": "nmap", "address": entry["host"], **issue["evidence"]},
                         ))
         failed = [r for r in runs if r.get("error")]

@@ -822,7 +822,7 @@ class CmsCheck:
                            len(names))
         return [self._finding(
             site, f"user names can be listed ({', '.join(sources)}): {len(names)} user(s)", confidence="lead",
-            taxonomy=["OWASP-A07"],
+            taxonomy=["OWASP-A07"], severity="low",
             evidence={"tool": "cms-check", "cms": CMS_LABELS[site.cms], "from": sources,
                       "users": names[:MAX_USERS], "count": len(names),
                       "note": "These are login-name candidates for password guessing. Hide them (disable the "
@@ -1013,7 +1013,8 @@ class CmsCheck:
                                               label, site.target.url, user, attempts)
                         out.append(self._finding(
                             site, f"weak-password login succeeded for user {user}", confidence="confirmed",
-                            taxonomy=["OWASP-A07"],
+                            # A working CMS login; for an admin that is code execution on the site.
+                            taxonomy=["OWASP-A07"], severity="critical",
                             evidence={"tool": "cms-check", "cms": label, "username": user,
                                       "wordlist_index": i, "attempts": attempts,
                                       "note": "A common password from cms_login_wordlist (the entry at "

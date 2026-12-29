@@ -49,6 +49,7 @@ zero-harm-ai-probe/
 │   ├── CVE-SCAN.md                       # Known vulnerabilities: nuclei, version check (NVD data), TLS check
 │   ├── CMS-CHECKS.md                     # WordPress, Drupal, Joomla: versions, plugins seen, exposed pages
 │   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, comparing reports, exit codes
+│   ├── SEVERITY.md                       # How each finding's severity is rated, and why
 │   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
 ├── config/
 │   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
@@ -63,6 +64,7 @@ zero-harm-ai-probe/
 │   ├── evidence.py              # Evidence store + redacted report writer
 │   ├── report_format.py         # Report file names and finding fingerprints
 │   ├── html_report.py           # Readable HTML page made from a JSON report (--html)
+│   ├── severity.py              # Finding severity: own ratings, tool ratings (docs/SEVERITY.md)
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
 │   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis/nuclei on pinned in-scope origins
@@ -199,9 +201,10 @@ redacted JSON report, so it holds nothing the JSON does not. It starts with
 counts per area, a table of every finding by severity, then each finding with
 what to do and its evidence (confirmed findings open, the rest one click
 away), the checks that stopped early, the risk-list tags, the pre-approved
-steps that ran, and what each check did. Severity is only shown where the tool
-that found the problem rated it (nuclei, ZAP, promptfoo, the CMS check, the
-version check); the agent rates nothing itself. Long lists and text are cut,
+steps that ran, and what each check did. Each finding shows its severity and
+who rated it: the tool that found it (nuclei, ZAP, promptfoo, NVD data), or
+zhai-probe for its own checks ([docs/SEVERITY.md](docs/SEVERITY.md) lists
+each rating and why). Long lists and text are cut,
 with a note; the JSON keeps everything. Text from the targets and from
 chatbot answers is shown as plain text only, and the page's
 Content-Security-Policy blocks scripts and network requests even if markup

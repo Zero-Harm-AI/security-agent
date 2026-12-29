@@ -301,7 +301,7 @@ def test_wordpress_site_is_checked(tmp_path, sites, templates, nuclei, cvedata):
 
     users = by_title(findings, "user names can be listed")
     assert users.evidence["users"] == ["siteadmin", "editor-jo", "third-user"]
-    assert users.taxonomy == ["OWASP-A07"]
+    assert users.taxonomy == ["OWASP-A07"] and users.severity == "low"
 
     # Only GETs, all to the pinned 127.0.0.1 server; nuclei got only the template for a plugin found.
     call = json.loads(nuclei.log.read_text())
@@ -749,7 +749,7 @@ def test_weak_password_check_finds_a_guessable_login(tmp_path, sites):
     _, findings = _run(cfg)
 
     hit = by_title(findings, "weak-password login succeeded for user siteadmin")
-    assert hit.confidence == "confirmed" and hit.taxonomy == ["OWASP-A07"]
+    assert hit.confidence == "confirmed" and hit.taxonomy == ["OWASP-A07"] and hit.severity == "critical"
     assert hit.evidence["username"] == "siteadmin" and hit.evidence["wordlist_index"] == 1
     assert hit.evidence["attempts"] == 2
     # The password that worked is never written into the finding.

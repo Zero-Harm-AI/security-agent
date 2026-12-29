@@ -121,6 +121,8 @@ Compare runs on these fields:
 | `findings.<confidence>[].fingerprint` | The key for "same finding". A hash of the finding's phase, target and title, with run-to-run counts taken out of the title ("3 of 12 response(s) failed" and "5 URL(s)" match "0 of 40 response(s) failed" and "1 URL(s)"). Port numbers, rule IDs and names are kept, so two open ports stay two findings. Match on this, not on the title. |
 | `findings.<confidence>[].confidence` | `confirmed`, `lead` or `inconclusive`; the group the finding is in. Filter on it to alert only on, say, new `confirmed` findings. |
 | `findings.<confidence>[].summary` | `true` on each check's one-line run summary, such as `Discovery scan completed: 4 open port(s)`. Skip these: their counts change every run and say nothing about the target. |
+| `findings.<confidence>[].severity` | `critical`, `high`, `medium`, `low`, `info`, or `null` when not rated (inconclusive results, summaries). Not part of the fingerprint, so a changed rating does not make a finding new. See [SEVERITY.md](SEVERITY.md). |
+| `findings.<confidence>[].severity_source` | Who rated it: `zhai-probe` for its own checks, or the tool (`nuclei`, `zap-active`, `cms-check`, ...; `tool` when the tool is not named). |
 | `findings.<confidence>[].phase`, `target`, `title` | To show the finding to a person. |
 | `incomplete_checks` | Checks that stopped early or did not run this time: `phase`, `titles` (a regular expression matched at the start of the titles of the findings the check produces), optional `target`, and `reason`. |
 | `generated_at` | When the report was written (UTC). |

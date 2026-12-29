@@ -118,6 +118,7 @@ def test_parses_protocols_ciphers_certificate_and_vulns(tmp_path, fake_nmap):
     where = f"{DOMAIN}:443"
     hb = by_title(findings, "TLS: The Heartbleed Bug")
     assert (hb.target, hb.confidence, hb.taxonomy) == (where, "confirmed", ["OWASP-A04"])
+    assert hb.severity == "high"
     assert hb.evidence["ids"] == ["CVE:CVE-2014-0160"] and "1.0.1f" in hb.evidence["description"]
     assert by_title(findings, "TLS: SSL POODLE").confidence == "lead"
     assert not any("CCS Injection" in f.title for f in findings)  # NOT VULNERABLE is not an issue
@@ -127,6 +128,7 @@ def test_parses_protocols_ciphers_certificate_and_vulns(tmp_path, fake_nmap):
     assert weak.evidence["warnings"] == ["Broken cipher RC4 is deprecated by RFC 7465"]
     old = by_title(findings, "TLS: outdated protocol versions offered")
     assert old.evidence["outdated"] == ["SSLv2", "TLSv1.0"]
+    assert weak.severity == old.severity == "medium"
 
     expired = by_title(findings, "TLS: certificate expired")
     assert expired.evidence["certificate"]["not_after"] == "2020-01-01T00:00:00"
@@ -252,5 +254,6 @@ def test_real_nmap_reads_the_certificate(tmp_path, tls_server):
     findings = comp.run([DOMAIN])
     summary = by_title(findings, "TLS check completed")
     assert summary.evidence["ports"][0]["certificate"]["subject"] == DOMAIN, summary.evidence
-    assert by_title(findings, "TLS: self-signed certificate").target == f"{DOMAIN}:{tls_server}"
+    self_signed = by_title(findings, "TLS: self-signed certificate")
+    assert self_signed.target == f"{DOMAIN}:{tls_server}" and self_signed.severity == "low"
     assert not any("Heartbleed" in f.title for f in findings)

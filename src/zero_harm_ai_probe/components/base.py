@@ -11,6 +11,7 @@ from ..approval import ApprovalGate
 from ..config import EngagementConfig
 from ..evidence import EvidenceStore
 from ..scope import PinnedTarget, ScopeGuard
+from ..severity import SEVERITIES
 from ..taxonomy import normalize_taxonomy
 
 Confidence = Literal["confirmed", "lead", "inconclusive"]
@@ -31,12 +32,20 @@ class Finding:
     #: tool comparing reports can skip it: its title changes with the counts
     #: and tells nothing about the target being fixed or newly vulnerable.
     summary: bool = False
+    #: The agent's own rating for this finding (``critical``, ``high``,
+    #: ``medium``, ``low``, ``info``), set by the agent's own checks; ``None``
+    #: when the finding is not a problem (inconclusive results, summaries) or
+    #: when the tool that found it rated it in its evidence. Each rating and
+    #: its reason is in docs/SEVERITY.md. Not part of the fingerprint.
+    severity: str | None = None
 
     def __post_init__(self) -> None:
         if self.confidence not in get_args(Confidence):
             raise ValueError(
                 f"confidence must be one of {get_args(Confidence)}, got {self.confidence!r}"
             )
+        if self.severity is not None and self.severity not in SEVERITIES:
+            raise ValueError(f"severity must be None or one of {SEVERITIES}, got {self.severity!r}")
         self.taxonomy = normalize_taxonomy(self.taxonomy)
 
 

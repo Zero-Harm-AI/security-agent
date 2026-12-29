@@ -230,7 +230,7 @@ def test_leaked_password_is_found_and_only_a_prefix_is_sent(tmp_path):
         assert headers == {"Add-Padding": "true"}
     leaks = _by_title(findings, PASSWORD_PREFIX)
     assert [f.title for f in leaks] == [f"{PASSWORD_PREFIX}svc"]
-    assert leaks[0].confidence == "confirmed"
+    assert leaks[0].confidence == "confirmed" and leaks[0].severity == "high"
     assert leaks[0].taxonomy == ["OWASP-A07"]
     assert leaks[0].evidence["times_seen"] == 42
     summary = [f for f in findings if f.summary][0]
@@ -340,6 +340,7 @@ def test_email_lookup_reports_breaches(tmp_path):
     assert [f.title for f in hits] == [f"{EMAIL_PREFIX}ceo"]
     hit = hits[0]
     assert hit.confidence == "lead"
+    assert hit.severity == ("medium" if hit.evidence["passwords_exposed"] else "low")
     assert hit.taxonomy == ["OWASP-A07"]
     assert hit.target == "example.com"
     assert hit.evidence["breach_count"] == 2

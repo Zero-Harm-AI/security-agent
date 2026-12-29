@@ -217,6 +217,8 @@ class SchemathesisCheck:
             results.append(Finding(
                 phase=c.phase, target=target, title=f"{api.name}: Schemathesis: {operation} failed "
                 f"{len(texts)} check(s)", confidence="lead", taxonomy=check_taxonomy(joined),
+                # Mostly spec mismatches and server errors; worse ones show up in the API checks.
+                severity="low",
                 evidence={"api": api.name, "operation": operation,
                           "failures": [t[:MAX_TEXT] for t in texts[:10]]},
             ))

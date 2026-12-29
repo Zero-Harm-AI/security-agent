@@ -275,22 +275,25 @@ def test_substitute_and_dig():
 def test_finds_every_flaw_in_a_vulnerable_api(tmp_path, server):
     comp, findings = _run(tmp_path, server)
     expect = {
-        "API accepts a JWT with alg none": ("confirmed", ["OWASP-API02", "OWASP-A07"]),
-        "API accepts a JWT with signature removed": ("confirmed", ["OWASP-API02", "OWASP-A07"]),
-        "JWT signing key is a well-known value (HS256)": ("confirmed", ["OWASP-API02", "OWASP-A07", "OWASP-A04"]),
-        "JWT has no expiry": ("lead", ["OWASP-API02", "OWASP-A07"]),
-        "token still accepted after logout": ("confirmed", ["OWASP-API02", "OWASP-A07"]),
-        "BOLA: bob can read /orders/alice, owned by alice": ("confirmed", ["OWASP-API01", "OWASP-A01"]),
+        "API accepts a JWT with alg none": ("confirmed", "critical", ["OWASP-API02", "OWASP-A07"]),
+        "API accepts a JWT with signature removed": ("confirmed", "critical", ["OWASP-API02", "OWASP-A07"]),
+        "JWT signing key is a well-known value (HS256)": (
+            "confirmed", "critical", ["OWASP-API02", "OWASP-A07", "OWASP-A04"]),
+        "JWT has no expiry": ("lead", "medium", ["OWASP-API02", "OWASP-A07"]),
+        "token still accepted after logout": ("confirmed", "medium", ["OWASP-API02", "OWASP-A07"]),
+        "BOLA: bob can read /orders/alice, owned by alice": ("confirmed", "high", ["OWASP-API01", "OWASP-A01"]),
         "function-level authorization: alice (role user) got 200 from GET /admin/users": (
-            "confirmed", ["OWASP-API05", "OWASP-A01"]),
-        "mass assignment: PUT /profile set role": ("confirmed", ["OWASP-API03", "OWASP-A01"]),
-        "weak password accepted for test account weakling": ("confirmed", ["OWASP-API02", "OWASP-A07"]),
+            "confirmed", "high", ["OWASP-API05", "OWASP-A01"]),
+        # role: admin was stored, so the user made themselves an admin.
+        "mass assignment: PUT /profile set role": ("confirmed", "critical", ["OWASP-API03", "OWASP-A01"]),
+        "weak password accepted for test account weakling": ("confirmed", "high", ["OWASP-API02", "OWASP-A07"]),
         "no lockout or rate limit after 5 failed logins for bob": (
-            "lead", ["OWASP-API02", "OWASP-API04", "OWASP-A07"]),
+            "lead", "medium", ["OWASP-API02", "OWASP-API04", "OWASP-A07"]),
     }
-    for text, (confidence, taxonomy) in expect.items():
+    for text, (confidence, severity, taxonomy) in expect.items():
         f = by_title(findings, text)
         assert f.confidence == confidence, text
+        assert f.severity == severity, text
         assert f.taxonomy == taxonomy, text
         assert f.title.startswith("lab-api: ") and f.target == DOMAIN
     assert "signature altered" not in " ".join(titles(findings))
@@ -298,6 +301,7 @@ def test_finds_every_flaw_in_a_vulnerable_api(tmp_path, server):
     assert server.profiles["bob"]["role"] == "admin"  # the check really wrote it (a human approved that)
     access = by_title(findings, "API access checks completed: ")
     assert access.confidence == "lead" and "(partial)" not in access.title
+    assert access.severity is None  # summaries are not rated
     assert access.evidence["pinned_addresses"] == ["127.0.0.1"]
     # Every request went to the pinned address with the real Host header, under the base path.
     assert {r["host"] for r in server.requests} == {f"{DOMAIN}:{server.port}"}
@@ -584,3 +588,17 @@ def test_pre_approval_is_not_used_outside_the_time_window(tmp_path, server):
     log = (tmp_path / "evidence" / "audit.log").read_text()
     assert "pre-approval of api_password_guessing not used: outside every authorized time window" in log
     assert deps[4].unattended_approvals_used == []
+
+
+@pytest.mark.parametrize(("stuck", "extra", "expected"), [
+    (["role"], {"role": "admin"}, True),
+    (["admin"], {"admin": True}, True),
+    (["is_superuser"], {"is_superuser": True}, True),
+    (["roles"], {"roles": ["user", "Administrator"]}, True),
+    (["role"], {"role": "user"}, False),
+    (["admin"], {"admin": False}, False),
+    (["credit"], {"credit": 1000}, False),
+    ([], {"role": "admin"}, False),  # sent but not stored
+])
+def test_mass_assignment_that_grants_admin_is_critical(stuck, extra, expected):
+    assert aa.grants_admin(stuck, extra) is expected

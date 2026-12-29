@@ -360,7 +360,7 @@ def test_schemathesis_runs_behind_the_proxy_with_a_placeholder_token(tmp_path, t
     assert [r["auth"] for r in items] == ["Bearer REAL-TOKEN", None]  # swapped, and left off when removed
     assert not [r for r in target.requests if r["method"] == "POST" and r["path"] != "/api/login"]
     server_error = by_title(findings, "lab-api: Schemathesis: GET /items failed 1 check(s)")
-    assert server_error.taxonomy == ["OWASP-API08", "OWASP-A10"]
+    assert server_error.taxonomy == ["OWASP-API08", "OWASP-A10"] and server_error.severity == "low"
     assert target.base in server_error.evidence["failures"][0]  # proxy URL mapped back to the target
     assert by_title(findings, "GET /search failed").taxonomy == ["OWASP-API02", "OWASP-A07"]
     summary = by_title(findings, "lab-api: Schemathesis completed: 2 operation(s)")

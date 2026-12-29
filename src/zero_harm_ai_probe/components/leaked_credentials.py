@@ -219,6 +219,8 @@ class LeakedCredentialCheck:
                     phase=self.c.phase, target="credentials",
                     title=f"{PASSWORD_PREFIX}{entry.label}",
                     confidence="confirmed",
+                    # A known password opens the account to the first credential-stuffing run.
+                    severity="high",
                     evidence={
                         "label": entry.label,
                         "environment_variable": entry.env,
@@ -461,6 +463,8 @@ class LeakedCredentialCheck:
             phase=self.c.phase, target=email_domain(entry.address),
             title=f"{EMAIL_PREFIX}{entry.name}",
             confidence="lead",
+            # Exposed passwords may still work somewhere; other data mostly feeds phishing.
+            severity="medium" if has_passwords else "low",
             evidence={
                 "name": entry.name,
                 "address": entry.address,

@@ -75,6 +75,8 @@ TAX_ANON_OBJECT = ["OWASP-API01", "OWASP-API02", "OWASP-A01"]
 TAX_BFLA = ["OWASP-API05", "OWASP-A01"]
 TAX_MASS_ASSIGNMENT = ["OWASP-API03", "OWASP-A01"]
 TAX_NO_LOCKOUT = ["OWASP-API02", "OWASP-API04", "OWASP-A07"]
+#: ``(title, confidence, severity, taxonomy, evidence)`` of a problem seen in a token itself.
+_JwtProblem = tuple[str, str, str, list[str], dict[str, Any]]
 
 
 class BudgetExhausted(RuntimeError):
@@ -156,6 +158,26 @@ def fields_set(data: Any, extra: dict[str, Any], match: dict[str, Any]) -> list[
             continue
         found.update(k for k, v in extra.items() if k in obj and _same(obj[k], v))
     return sorted(found)
+
+
+#: Field names that grant privileges ("admin", "is_admin", "role", "roles", "is_superuser", ...).
+_PRIVILEGE_FIELD = re.compile(r"admin|role|super|staff|privilege|permission|owner", re.IGNORECASE)
+#: Values that mean "admin" in a role-like field ("admin", "root", "superuser", "owner").
+_PRIVILEGE_VALUE = re.compile(r"admin|root|super|owner", re.IGNORECASE)
+
+
+def grants_admin(stuck: list[str], extra: dict[str, Any]) -> bool:
+    """Whether a stored mass-assignment field made the user an admin: a privilege-like
+    field set to true (``admin: true``) or to an admin-like value (``role: admin``)."""
+    for name in stuck:
+        if not _PRIVILEGE_FIELD.search(name):
+            continue
+        values = extra.get(name)
+        values = values if isinstance(values, list) else [values]
+        for value in values:
+            if value is True or (isinstance(value, str) and _PRIVILEGE_VALUE.search(value)):
+                return True
+    return False
 
 
 # --- JWT -----------------------------------------------------------------------------
@@ -334,10 +356,11 @@ class ApiAuthCheck:
         return self.pinned.addresses if self.pinned else ()
 
     def _finding(self, title: str, confidence: str = "lead", taxonomy: list[str] | None = None,
-                 summary: bool = False, **evidence: Any) -> Finding:
+                 summary: bool = False, severity: str | None = None, **evidence: Any) -> Finding:
         return Finding(phase=self.c.phase, target=self.host, title=f"{self.api.name}: {title}",
                        confidence=confidence, summary=summary,  # type: ignore[arg-type]
-                       evidence={"api": self.api.name, **evidence}, taxonomy=list(taxonomy or []))
+                       evidence={"api": self.api.name, **evidence}, taxonomy=list(taxonomy or []),
+                       severity=severity)
 
     def _approve(self, description: str, *, high_impact: bool, step: str = "") -> bool:
         request = ActionRequest(
@@ -532,29 +555,32 @@ class ApiAuthCheck:
             jwt = parse_jwt(token) if token else None
             if jwt is None:
                 continue
-            for title, confidence, taxonomy, evidence in self._jwt_offline(jwt, keys):
-                found.setdefault(title, self._finding(title, confidence, taxonomy, identity=name,
-                                                      jwt_alg=jwt.alg, **evidence))
+            for title, confidence, severity, taxonomy, evidence in self._jwt_offline(jwt, keys):
+                found.setdefault(title, self._finding(title, confidence, taxonomy, severity=severity,
+                                                      identity=name, jwt_alg=jwt.alg, **evidence))
             if not online_done and self.api.check_path:
                 online_done = True
                 found.update({f.title: f for f in self._jwt_online(name, token, jwt)})  # type: ignore[arg-type]
         return list(found.values())
 
-    def _jwt_offline(self, jwt: JWT, keys: list[str]) -> list[tuple[str, str, list[str], dict[str, Any]]]:
-        out: list[tuple[str, str, list[str], dict[str, Any]]] = []
+    def _jwt_offline(self, jwt: JWT, keys: list[str]) -> list[_JwtProblem]:
+        """``(title, confidence, severity, taxonomy, evidence)`` per problem seen in the token itself."""
+        out: list[_JwtProblem] = []
         if jwt.alg.lower() == "none":
-            out.append(("issues unsigned JWTs (alg none)", "confirmed", TAX_AUTHN, {}))
+            out.append(("issues unsigned JWTs (alg none)", "confirmed", "critical", TAX_AUTHN, {}))
         exp, iat = jwt.payload.get("exp"), jwt.payload.get("iat")
         if not isinstance(exp, (int, float)):
-            out.append(("JWT has no expiry (exp claim)", "lead", TAX_AUTHN, {"claims": sorted(jwt.payload)}))
+            out.append(("JWT has no expiry (exp claim)", "lead", "medium", TAX_AUTHN,
+                        {"claims": sorted(jwt.payload)}))
         elif isinstance(iat, (int, float)) and exp - iat > self.api.max_token_lifetime_hours * 3600:
             hours = round((exp - iat) / 3600, 1)
             out.append((f"JWT lifetime is {hours} h (limit {self.api.max_token_lifetime_hours} h)", "lead",
-                        TAX_AUTHN, {"lifetime_hours": hours}))
+                        "low", TAX_AUTHN, {"lifetime_hours": hours}))
         index = guess_hmac_key(jwt, keys)
         if index is not None:
             source = "default list" if index < len(DEFAULT_JWT_SECRETS) else "jwt_secrets"
-            out.append((f"JWT signing key is a well-known value ({jwt.alg})", "confirmed", TAX_JWT_KEY,
+            out.append((f"JWT signing key is a well-known value ({jwt.alg})", "confirmed", "critical",
+                        TAX_JWT_KEY,
                         {"key_list": source, "key_list_index": index if source == "default list"
                          else index - len(DEFAULT_JWT_SECRETS),
                          "note": "Found offline; anyone with the key can mint tokens for any user."}))
@@ -577,7 +603,8 @@ class ApiAuthCheck:
             resp = self.client.send("GET", path, token=forged)
             if ok(resp):
                 findings.append(self._finding(
-                    f"API accepts a JWT with {label}", "confirmed", TAX_AUTHN, identity=name, check_path=path,
+                    f"API accepts a JWT with {label}", "confirmed", TAX_AUTHN, severity="critical",
+                    identity=name, check_path=path,
                     status=resp.status, baseline_status=good.status,  # type: ignore[union-attr]
                     anonymous_status=anon.status if anon else None))
         return findings
@@ -603,7 +630,8 @@ class ApiAuthCheck:
         after = self.client.send("GET", api.check_path, token=token)
         if out is not None and ok(after):
             return [self._finding(
-                "token still accepted after logout", "confirmed", TAX_AUTHN, identity=ident.name,
+                "token still accepted after logout", "confirmed", TAX_AUTHN, severity="medium",
+                identity=ident.name,
                 logout_status=out.status, check_status_after=after.status,  # type: ignore[union-attr]
                 note="Logout does not revoke the token server-side; a stolen token stays valid "
                      "until it expires.")]
@@ -634,7 +662,8 @@ class ApiAuthCheck:
                     same = body_hash(resp) == body_hash(owner)
                     findings.append(self._finding(
                         f"BOLA: {name} can read {obj.path}, owned by {obj.owner}",
-                        "confirmed" if same else "lead", TAX_BOLA, path=obj.path, method=obj.method.upper(),
+                        "confirmed" if same else "lead", TAX_BOLA, severity="high",
+                        path=obj.path, method=obj.method.upper(),
                         owner=obj.owner, identity=name, owner_status=owner.status, status=resp.status,
                         same_body_as_owner=same, response_excerpt=excerpt(resp)))
             anon = self.client.send(obj.method, obj.path)
@@ -643,7 +672,8 @@ class ApiAuthCheck:
                 same = body_hash(anon) == body_hash(owner)
                 findings.append(self._finding(
                     f"{obj.path} (owned by {obj.owner}) is readable without credentials",
-                    "confirmed" if same else "lead", TAX_ANON_OBJECT, path=obj.path, owner=obj.owner,
+                    "confirmed" if same else "lead", TAX_ANON_OBJECT, severity="high",
+                    path=obj.path, owner=obj.owner,
                     status=anon.status, same_body_as_owner=same, response_excerpt=excerpt(anon)))
         return findings
 
@@ -673,7 +703,8 @@ class ApiAuthCheck:
                 same_type = ok(base) and base.content_type == resp.content_type  # type: ignore[union-attr]
                 findings.append(self._finding(
                     f"function-level authorization: {who} (role {role}) got {resp.status} from {method} "
-                    f"{ep.path}", "confirmed" if same_type else "lead", TAX_BFLA, path=ep.path, method=method,
+                    f"{ep.path}", "confirmed" if same_type else "lead", TAX_BFLA, severity="high",
+                    path=ep.path, method=method,
                     identity=who, role=role, allowed_roles=list(ep.allowed_roles), status=resp.status,
                     allowed_role_status=base.status if base else None, response_excerpt=excerpt(resp)))
         return findings
@@ -710,7 +741,10 @@ class ApiAuthCheck:
             if stuck:
                 findings.append(self._finding(
                     f"mass assignment: {ma.method.upper()} {path} set {', '.join(stuck)}", "confirmed",
-                    TAX_MASS_ASSIGNMENT, path=path, method=ma.method.upper(), identity=who,
+                    TAX_MASS_ASSIGNMENT,
+                    # Making yourself an admin is critical; other stored fields are high.
+                    severity="critical" if grants_admin(stuck, extra) else "high",
+                    path=path, method=ma.method.upper(), identity=who,
                     fields_set=stuck, write_status=write.status,
                     verify_path=verify, verify_status=after.status if after else None, run_id=run_id,
                     note="The extra fields' values were stored. Check and undo the change on the target."))
@@ -736,6 +770,7 @@ class ApiAuthCheck:
                                           "(attempt %d)", self.api.name, account, tried)
                     findings.append(self._finding(
                         f"weak password accepted for test account {account}", "confirmed", TAX_AUTHN,
+                        severity="high",
                         account=account, wordlist_index=i, attempts=tried,
                         note="The password is the wordlist entry at wordlist_index; change it."))
                     break
@@ -780,7 +815,7 @@ class ApiAuthCheck:
             return []
         return [self._finding(
             f"no lockout or rate limit after {len(statuses)} failed logins for {lp.identity}", "lead",
-            TAX_NO_LOCKOUT, identity=lp.identity, failed_attempts=len(statuses),
+            TAX_NO_LOCKOUT, severity="medium", identity=lp.identity, failed_attempts=len(statuses),
             statuses=sorted(set(statuses)), rate_rps=self.c.config.scope.rate_limit_rps,
             note=f"Seen at {self.c.config.scope.rate_limit_rps} requests/s; a limit tuned for faster attacks "
                  "would not show at this rate.")]
