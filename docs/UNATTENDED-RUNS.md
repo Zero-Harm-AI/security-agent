@@ -1,4 +1,4 @@
-# Unattended runs: pre-approved steps and report comparison
+# Unattended runs: pre-approved steps, reports and exit codes
 
 The agent does not schedule itself. Whoever deploys it (a DevOps or platform
 engineer) decides when it runs and where the results go: cron, a CI pipeline,
@@ -8,8 +8,9 @@ unattended instead:
 
 - one command: `security-agent --config engagement.yaml`;
 - clear exit codes (below);
-- a redacted report per run, `report-<UTC time>.json`, compared with the
-  previous run's report;
+- a redacted report per run, `report-<UTC time>.json`, whose findings carry
+  stable fingerprints, so the team's own tools can compare runs and alert on
+  what changed (see [Comparing runs](#comparing-runs));
 - a list of high-impact steps the engagement pre-approves, so they can run
   with nobody at the terminal.
 
@@ -101,77 +102,75 @@ Those calls leave from the target, not from the agent, so the scope guard and
 the proxy cannot see or limit them, and a successful prompt injection could
 reach systems outside the engagement. Someone has to watch those runs.
 
-## Comparing with the previous report
+## Comparing runs
 
-Every finding in the report has a `fingerprint`: a hash of its phase,
-target and title, with run-to-run counts taken out of the title ("3 of 12
-response(s) failed" and "5 URL(s)" compare equal to "0 of 40 response(s)
-failed" and "1 URL(s)"). Port numbers, rule IDs and names are kept.
+The agent does not compare a run with earlier ones or decide what is new.
+That is left to whoever deploys it, with whatever they already use (a CI
+step, a script, a vulnerability management or ticketing tool). Each report
+has what they need to do it reliably.
 
 Each run writes a new report named for the UTC time it was written, for
-example `evidence/report-20261218T170930Z.json`; earlier reports are never
+example `evidence/report-20261218T170930Z.json`. Earlier reports are never
 overwritten (two runs that finish in the same second get `-1`, `-2`, ...
-suffixes). The reporting phase compares the run with the most recent earlier
-`report-<UTC time>.json` in the evidence folder, or with `--baseline <path>`.
-If the folder only has a `report.json` from a version that did not timestamp
-reports, that file is the baseline for the first run after upgrading. Each finding gets `"status": "new"` or `"still_present"`, and the
-report has a `comparison` section:
+suffixes), and the names sort in run order.
+
+Compare runs on these fields:
+
+| Field | Use |
+| --- | --- |
+| `findings.<confidence>[].fingerprint` | The key for "same finding". A hash of the finding's phase, target and title, with run-to-run counts taken out of the title ("3 of 12 response(s) failed" and "5 URL(s)" match "0 of 40 response(s) failed" and "1 URL(s)"). Port numbers, rule IDs and names are kept, so two open ports stay two findings. Match on this, not on the title. |
+| `findings.<confidence>[].confidence` | `confirmed`, `lead` or `inconclusive`; the group the finding is in. Filter on it to alert only on, say, new `confirmed` findings. |
+| `findings.<confidence>[].summary` | `true` on each check's one-line run summary, such as `Discovery scan completed: 4 open port(s)`. Skip these: their counts change every run and say nothing about the target. |
+| `findings.<confidence>[].phase`, `target`, `title` | To show the finding to a person. |
+| `incomplete_checks` | Checks that stopped early or did not run this time: `phase`, `titles` (a regular expression matched at the start of the titles of the findings the check produces), optional `target`, and `reason`. |
+| `generated_at` | When the report was written (UTC). |
+
+A finding that was in the earlier report and is missing now is only fixed if
+the check that produces it ran to the end. If an entry in `incomplete_checks`
+has the finding's `phase`, its `titles` pattern matches the finding's title,
+and its `target` is empty or the finding's target, nobody looked for it
+again: treat it as not rechecked, with that entry's `reason`. The same goes
+when the finding's phase has no findings at all this run (a tool was missing,
+a step was not approved, the phase was not configured).
+
+Checks record themselves there when nuclei hits its `max_requests` or
+`timeout_seconds`, the CMS check hits its request cap on a site, ZAP,
+Schemathesis, garak or promptfoo stop at their budget or fail, the API checks
+run out of requests, a step is not approved, or a tool is missing. For
+example, a lab run whose nuclei scan stopped at 6,000 requests had found
+CVE-2026-109619 on PHP the time before. The PHP version had not changed, but
+nuclei never got to that template, so the CVE is missing from the new report
+without being fixed:
 
 ```json
-"comparison": {
-  "baseline": "evidence/report-20261217T170512Z.json",
-  "compared": true,
-  "counts": {"new": 1, "still_present": 7, "fixed": 2, "not_rechecked": 3},
-  "new": [{"fingerprint": "...", "phase": "discovery", "target": "...", "title": "...", "confidence": "lead"}],
-  "fixed": [...],
-  "not_rechecked": [{"fingerprint": "...", "phase": "vulnscan", "target": "127.0.0.1",
-                     "title": "nuclei CVE-2026-109619 [critical]: ...", "confidence": "lead",
-                     "reason": "Known-vulnerability scan stopped early (request budget used or time window closed) after 6000 request(s)"}]
-}
+"incomplete_checks": [
+  {"phase": "vulnscan", "titles": "nuclei\\ ", "target": "127.0.0.1",
+   "reason": "Known-vulnerability scan stopped early (request budget used or time window closed) after 6000 request(s)"}
+]
 ```
 
-An earlier finding that this run did not find again is `fixed` only when the
-check that found it ran to the end. Otherwise it is listed under
-`not_rechecked`, with a `reason`, because nobody looked for it again:
+A minimal "new confirmed findings" check with `jq`, comparing the two newest
+reports in a folder:
 
-- its phase produced nothing this run (a tool was missing, a step was not
-  approved, the phase was not configured); or
-- the check that produces it stopped early or did not run: nuclei hit its
-  `max_requests` or `timeout_seconds`, the CMS check hit its request cap on
-  that site, ZAP, Schemathesis, garak or promptfoo stopped at their budget or
-  failed, the API checks ran out of requests, a step was not approved, or a
-  tool was missing. The report's `incomplete_checks` section lists each one
-  (phase, the titles it covers, target and reason).
-
-For example, a lab run whose nuclei scan stopped at 6,000 requests had found
-CVE-2026-109619 on PHP the time before. The PHP version had not changed, but
-nuclei never got to that template, so the CVE is `not_rechecked`, not
-`fixed`. Checks that did finish still report `fixed` as before.
-
-Run summaries are left out of the comparison. Each check writes one line
-about its own run, such as `Discovery scan completed: 4 open port(s)` or
-`Known-vulnerability scan completed: 3 known vulnerability finding(s)`. Those
-lines stay in the report (with `"summary": true`) but get no `status` and are
-never counted as new, still present or fixed: their counts change from run to
-run and say nothing about the target. In reports written before the flag
-existed, a title of the form `<check> completed: ...` marks a summary.
-
-On the first run there is nothing to compare with, and `comparison` says so.
+```sh
+old=$(ls evidence/report-*.json | sort | tail -2 | head -1)
+new=$(ls evidence/report-*.json | sort | tail -1)
+jq -n --slurpfile a "$old" --slurpfile b "$new" '
+  ($a[0].findings | [.[][] | select(.summary | not) | .fingerprint]) as $before
+  | [$b[0].findings.confirmed[] | select(.summary | not)
+     | select(.fingerprint as $f | $before | index($f) | not)]'
+```
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The run completed (and, with `--fail-on-new`, found nothing new at that level). |
+| 0 | The run completed. |
 | 1 | Refused by preflight (bad config, tool missing with `--strict`, outside the time window), or aborted on a scope or time-window error. |
 | 2 | Config file not found. |
-| 3 | `--fail-on-new <level>` is set and the run found new findings at that confidence or above (`confirmed` > `lead` > `inconclusive`). |
 
-For example, a nightly CI job that fails only on new confirmed findings:
-
-```sh
-security-agent --config config/engagement.yaml --fail-on-new confirmed
-```
+The exit code does not depend on what the run found; alert on findings by
+reading the report.
 
 The report is written however the run ends, so the job can always archive
 the newest `report-*.json` and `audit.log`. The run's last lines name both:
@@ -183,10 +182,7 @@ Audit log: evidence/audit.log
 
 The folder comes from `reporting.evidence_dir` in the config;
 `--evidence-dir <folder>` overrides it for one run, for example to give each
-pipeline or environment its own folder (and its own comparison history)
-without editing the config. The file name inside it is always
-`report-<UTC time>.json`. Reports are kept until you delete
-them; the comparison only needs the most recent one, so a job can prune older
-ones (or archive them elsewhere) as it sees fit. If the evidence folder is not
-kept between runs (a fresh CI workspace), restore the last report into it or
-pass it with `--baseline`, or every run is a first run.
+pipeline or environment its own folder without editing the config. The file
+name inside it is always `report-<UTC time>.json`. Reports are kept until you
+delete them, so a job can prune older ones (or archive them elsewhere) as it
+sees fit.

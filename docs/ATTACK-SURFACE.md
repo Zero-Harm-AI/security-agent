@@ -96,14 +96,15 @@ For each root:
   with the source, the number of certificates naming it, and
   `latest_not_after`.
 
-Because suggestions are findings, the comparison with the previous report
-marks a newly seen subdomain as **new**, so a scheduled run with
-`--fail-on-new inconclusive` alerts when a new name appears in the logs.
+Suggestions are findings with stable fingerprints, so a scheduled job that
+compares each report with the one before (see
+[Comparing runs](UNATTENDED-RUNS.md#comparing-runs)) can alert when a new
+name appears in the logs. The agent does not compare runs itself.
 
 If the lookup fails, hits the rate limit, or stops at `max_pages` or
-`max_names`, the summary says `(partial)` or `failed`, and the check is marked
-incomplete. Names seen in the previous report are then reported as
-`not_rechecked`, not `fixed`.
+`max_names`, the summary says `(partial)` or `failed`, and the check is listed
+under `incomplete_checks`. A name from an earlier report that is missing then
+was not rechecked, rather than gone.
 
 ## Adding a name to scope
 
@@ -112,7 +113,7 @@ incomplete. Names seen in the previous report are then reported as
    domain does not mean you may test it.
 2. Add it to `scope.domains` (and its addresses to `ip_ranges` if needed).
 3. Run again. The name is then tested like any other scope domain, and its
-   suggestion shows as fixed in the comparison.
+   suggestion no longer appears in the report.
 
 ## Leaked credentials
 
@@ -234,10 +235,11 @@ remaining addresses are listed as not checked.
 - **Redacting evidence store.** Findings carry labels and names; the evidence
   store still scans everything, so an address in evidence is masked in the
   report.
-- **Comparison.** A newly leaked password or a newly breached address shows
-  as **new** in the comparison with the previous report. If a check is partial
-  or fails, earlier findings it did not look at again are `not_rechecked`, not
-  `fixed`.
+- **Comparing runs.** Each leaked password or breached address is a finding
+  with a stable fingerprint, so a tool comparing reports sees a new one as
+  new. If a check is partial or fails, it is listed under
+  `incomplete_checks`, so earlier findings it did not look at again are not
+  mistaken for fixed.
 - **Taxonomy.** `OWASP-A07` (Authentication Failures). OWASP Top 10:2025
   lists permitting known-breached passwords and credential stuffing there.
 

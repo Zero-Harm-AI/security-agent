@@ -164,11 +164,10 @@ def test_cli_evidence_dir_overrides_config(tmp_path, capsys, monkeypatch):
     assert report.exists() and (other / "audit.log").exists()
     assert not (tmp_path / "from-config").exists()
     assert f"Report: {report}" in capsys.readouterr().out
-    # A second run in the same folder is compared with the first.
+    # A second run in the same folder gets its own report; the first is kept.
     assert main(["--config", str(path), "--evidence-dir", str(other)]) == 0
     reports = timestamped_reports(other)
-    assert len(reports) == 2
-    assert json.loads(reports[-1].read_text())["comparison"]["compared"] is True
+    assert len(reports) == 2 and reports[0] == report
 
 
 def test_cli_rejects_empty_evidence_dir(tmp_path, capsys):

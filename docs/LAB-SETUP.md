@@ -516,10 +516,10 @@ Preflight only (validates the config and scope, sends nothing):
 .venv/bin/security-agent --config config/engagement.lab.yaml --dry-run
 ```
 
-The real run, with the live status page at <http://127.0.0.1:8765/>:
+The real run:
 
 ```bash
-.venv/bin/security-agent --config config/engagement.lab.yaml --status-web --open-browser
+.venv/bin/security-agent --config config/engagement.lab.yaml
 ```
 
 Nothing is pre-approved in the lab config, so the agent stops and asks at the
@@ -548,21 +548,18 @@ needs nobody at the terminal:
 .venv/bin/security-agent --config config/engagement.lab.unattended.yaml < /dev/null
 ```
 
-Reports go to `evidence/lab-unattended/`, so each run is compared with the
-last unattended one; the run prints the report's path when it ends, and
+Reports go to `evidence/lab-unattended/`, kept apart from the attended
+runs; the run prints the report's path when it ends, and
 `--evidence-dir <folder>` sends it somewhere else. Every pre-approved step is logged in `audit.log` and
 listed under `unattended_approvals.used` in the report. garak and promptfoo
 run as ordinary steps because the Ollama endpoint cannot take actions; against
 an endpoint with `can_take_actions: true` they always need a person. See
 [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 
-When the run ends the status page stays up until you press Ctrl-C.
-
 ## 4. What to expect
 
 Everything lands in `evidence/lab/` (git-ignored): a new
-`report-<UTC time>.json` per run with the redacted findings (compared with the
-run before it), `audit.log`, and raw tool output under `artifacts/`.
+`report-<UTC time>.json` per run with the redacted findings, `audit.log`, and raw tool output under `artifacts/`.
 
 - **Discovery and infrastructure.** nmap scans the top 100 TCP ports on
   127.0.0.1. Port 3000 (Juice Shop) is in that list. Ollama's 11434 and the

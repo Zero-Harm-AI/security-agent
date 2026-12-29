@@ -6,7 +6,7 @@ from security_agent.approval import ApprovalGate
 from security_agent.audit import build_logger
 from security_agent.config import EngagementConfig, Permissions, Scope
 from security_agent.evidence import EvidenceStore
-from security_agent.report_diff import timestamped_reports
+from security_agent.report_format import timestamped_reports
 from security_agent.scope import ScopeGuard
 
 

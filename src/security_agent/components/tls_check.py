@@ -201,7 +201,7 @@ def port_issues(scripts: dict[str, Any], now: datetime) -> tuple[list[dict[str, 
     """Issues found on one port, and a short description of what was seen there.
 
     Each issue is ``{"title", "confidence", "evidence"}``; titles carry no
-    counts or grades, so ``report_diff`` matches them run to run.
+    counts or grades, so their fingerprints match run to run.
     """
     issues: list[dict[str, Any]] = []
     seen: dict[str, Any] = {"scripts_with_output": sorted(scripts)}

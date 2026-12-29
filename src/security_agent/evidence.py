@@ -36,9 +36,10 @@ Each run writes a new report named for the UTC time it was written,
 ``report-<YYYYMMDDTHHMMSSZ>.json``; earlier reports are kept. The report groups
 findings by confidence and also indexes them by AI risk taxonomy ID
 (``Finding.taxonomy``; see ``security_agent.taxonomy``). Each finding carries a
-stable ``fingerprint``, and the report compares the run with the most recent
-earlier report in the evidence directory or a given baseline: see
-``security_agent.report_diff``. It also lists the high-impact
+stable ``fingerprint`` and the report lists the checks that stopped early or
+did not run (``incomplete_checks``), so other tools can compare runs: see
+``security_agent.report_format``. The agent itself does not compare runs. It
+also lists the high-impact
 steps the engagement pre-approved (``unattended_approvals``) and every time
 one was used without a human prompt.
 
@@ -58,7 +59,7 @@ from logging import Logger
 from pathlib import Path
 from typing import Any
 
-from .report_diff import compare, fingerprint, latest_report, load_baseline, report_filename
+from .report_format import fingerprint, report_filename
 from .taxonomy import describe, framework_of
 
 # --- Optional content-scanning backend: zero-harm-ai-detectors ---------------
@@ -129,8 +130,6 @@ class EvidenceStore:
         self._findings: list[Any] = []
         self._unattended_used: list[dict[str, Any]] = []
         self._incomplete: list[dict[str, Any]] = []
-        #: Comparison section of the last report written (see report_diff).
-        self.comparison: dict[str, Any] | None = None
         #: Path of the report the last write_report() call wrote.
         self.report_path: Path | None = None
 
@@ -233,10 +232,10 @@ class EvidenceStore:
 
         ``titles`` is a regular expression matched at the start of the titles
         of the findings the check produces (``re.escape("nuclei ")``), and
-        ``target`` limits it to one target. When this run's report is compared
-        with an earlier one, earlier findings it matches that this run did not
-        find again are listed as ``not_rechecked`` with ``reason``, never as
-        ``fixed``: the check did not look for them again.
+        ``target`` limits it to one target. The report lists these under
+        ``incomplete_checks``, so a tool comparing two reports can tell that a
+        finding missing from this run was not looked for again, rather than
+        fixed.
         """
         re.compile(titles)  # fail at the call site, not while writing the report
         entry = {"phase": phase, "titles": titles, "reason": reason, "target": target}
@@ -254,41 +253,22 @@ class EvidenceStore:
     def write_report(
         self,
         *,
-        baseline: str | Path | None = None,
         unattended_allowed: list[str] | tuple[str, ...] = (),
     ) -> Path:
         """Write findings to a new <evidence_dir>/report-<UTC time>.json and return its path.
 
-        The findings are compared with ``baseline`` when given, otherwise with
-        the most recent earlier report in the evidence directory. Earlier
-        reports are never overwritten. The result is also on ``self.comparison``
-        and the path on ``self.report_path``.
+        Earlier reports are never overwritten. The path is also on
+        ``self.report_path``.
         """
         self._dir.mkdir(parents=True, exist_ok=True)
         now = datetime.now(timezone.utc)
-        baseline_path: Path | None
-        if baseline is not None:
-            baseline_path = Path(baseline)
-            previous, problem = load_baseline(baseline_path)
-        else:
-            baseline_path = latest_report(self._dir)
-            if baseline_path is None:
-                previous, problem = None, "no earlier report"
-            else:
-                previous, problem = load_baseline(baseline_path)
-                if previous is None:
-                    problem = f"{baseline_path.name} {problem}"
-        if previous is None and problem and baseline_path is not None and self._logger:
-            self._logger.warning("reporting: baseline %s %s; not compared", baseline_path, problem)
         records = self.to_dicts()
         for r in records:
             r["fingerprint"] = fingerprint(r)
         # The title patterns are written by the agent, not taken from the target,
         # and must stay as they are to match; reasons and targets are redacted
-        # like the findings they are compared with.
+        # like the findings they describe.
         incomplete = [{**self._redact_value(e), "titles": e["titles"]} for e in self._incomplete]
-        self.comparison = compare(records, previous, baseline_path=baseline_path, problem=problem,
-                                  incomplete=incomplete)
         by_confidence: dict[str, list[dict[str, Any]]] = {k: [] for k in _CONFIDENCE_ORDER}
         for r in records:
             by_confidence.setdefault(r.get("confidence", "lead"), []).append(r)
@@ -299,7 +279,6 @@ class EvidenceStore:
             "content_scanning": self.content_scanning_enabled,
             "findings": by_confidence,
             "taxonomy": group_by_taxonomy(records),
-            "comparison": self.comparison,
             "incomplete_checks": incomplete,
             "unattended_approvals": {
                 "allowed": list(unattended_allowed),

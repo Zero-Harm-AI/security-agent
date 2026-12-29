@@ -118,7 +118,7 @@ def test_open_ports_become_structured_findings(tmp_path, fake_nmap):
 
 
 def test_open_ports_are_logged(tmp_path, fake_nmap):
-    # Ports must reach the logger (audit log + live status feed), not only the report.
+    # Ports must reach the logger (audit log + console), not only the report.
     cfg = make_config(tmp_path, active_scanning=True, require_approval=False)
     deps = make_deps(cfg)
     messages: list[str] = []

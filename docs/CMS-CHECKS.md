@@ -195,8 +195,8 @@ For each CMS site:
 
 - `WordPress site found: WordPress 6.4.2, 3 add-on(s) seen on <url>`: how it
   was detected, the core version and where it came from, and each add-on with
-  its version, latest release and where that came from. It is a run summary,
-  so report comparison does not list it as new or fixed.
+  its version, latest release and where that came from. It is a run summary
+  (`"summary": true`), so tools comparing reports should skip it.
 - `WordPress 6.4.2: N known CVE(s) for this core version` (`OWASP-A03`).
 - One finding per outdated add-on, for example `WordPress plugin
   contact-form-7 5.8 is behind the latest release on <url>` (low), or `Drupal

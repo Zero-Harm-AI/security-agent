@@ -268,16 +268,21 @@ def test_http_fetch_refuses_any_other_url():
         _http_fetch("http://api.certspotter.com/v1/issuances", {}, 5)
 
 
-def test_new_subdomain_shows_as_new_in_the_comparison(tmp_path):
+def test_subdomain_fingerprints_stay_the_same_across_runs(tmp_path):
     cfg = _config(tmp_path)
     first = _component(cfg, FakeCT([_issuance(1, "a.example.com")]))
     first.run([])
-    first.evidence.write_report()
+    before = json.loads(first.evidence.write_report().read_text())
 
     second = _component(cfg, FakeCT([_issuance(1, "a.example.com", "b.example.com")]))
     second.run([])
-    second.evidence.write_report()
-    result = second.evidence.comparison
-    assert result["compared"]
-    assert [r["title"] for r in result["new"]] == [f"{SUGGESTION_PREFIX}b.example.com (not scanned)"]
-    assert result["counts"]["still_present"] == 1
+    after = json.loads(second.evidence.write_report().read_text())
+
+    def prints(report):
+        return {r["title"]: r["fingerprint"] for g in report["findings"].values() for r in g
+                if r["title"].startswith(SUGGESTION_PREFIX)}
+
+    old, now = prints(before), prints(after)
+    a, b = (f"{SUGGESTION_PREFIX}{n}.example.com (not scanned)" for n in "ab")
+    assert set(old) == {a} and set(now) == {a, b}
+    assert old[a] == now[a]

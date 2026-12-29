@@ -27,9 +27,9 @@ class Finding:
     #: Spellings are normalized and unknown IDs are kept; see ``security_agent.taxonomy``.
     taxonomy: list[str] = field(default_factory=list)
     #: True for a check's run summary ("Discovery scan completed: 4 open
-    #: port(s)"). It is kept in the report but left out of the comparison with
-    #: an earlier report: its title changes with the counts and tells nothing
-    #: about the target being fixed or newly vulnerable.
+    #: port(s)"). It is kept in the report and marked ``"summary": true`` so a
+    #: tool comparing reports can skip it: its title changes with the counts
+    #: and tells nothing about the target being fixed or newly vulnerable.
     summary: bool = False
 
     def __post_init__(self) -> None:
@@ -75,10 +75,11 @@ class Component(ABC):
     def mark_incomplete(self, titles: str, reason: str, *, target: str | None = None) -> None:
         """Record that a check of this phase stopped early or did not run.
 
-        Earlier findings whose title matches ``titles`` (a regular expression
-        matched at the start, usually ``re.escape`` of a prefix) are then
-        reported as ``not_rechecked`` rather than ``fixed`` if this run did not
-        find them again. See ``EvidenceStore.mark_incomplete``.
+        ``titles`` is a regular expression matched at the start of the titles
+        of the findings the check produces (usually ``re.escape`` of a prefix).
+        The report lists it under ``incomplete_checks``, so a finding of an
+        earlier run that matches it and is missing now was not looked for
+        again, rather than fixed. See ``EvidenceStore.mark_incomplete``.
         """
         self.evidence.mark_incomplete(self.phase, titles, reason, target=target)
 

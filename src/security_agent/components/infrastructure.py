@@ -11,7 +11,7 @@ re-scan of every port), then runs a focused nmap version-detection scan
 active scanning, so each scan goes through the approval gate exactly like
 discovery: it runs only when the engagement permits ``active_scanning`` or a
 human approves. Results are parsed into one finding per identified service and
-logged, so they stream to the live status page.
+logged, so they reach the audit log as the run goes.
 
 Like discovery, a domain target is resolved once at scan time and nmap is given
 the checked IP addresses, never the name (see ``discovery.nmap_scan_args``).

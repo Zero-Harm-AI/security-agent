@@ -51,7 +51,7 @@ permissions:
   production_testing: false
 
 reporting:
-  evidence_dir: "evidence/lab-unattended"   # git-ignored; separate, so runs compare with the last unattended one
+  evidence_dir: "evidence/lab-unattended"   # git-ignored; kept apart from the attended lab runs
   redact_secrets: true
   allow_unscanned_report: false  # zero-harm-ai-detectors is a package dependency
 
@@ -187,7 +187,7 @@ vuln_scan:
   # 9,000 forwarded requests. At 5/s, with the requests the proxy refuses
   # (POSTs) also paced, that takes about 55 minutes, so the timeout leaves room
   # for all 10,000. If either limit stops nuclei, the run is marked partial and
-  # CVEs it did not reach are "not_rechecked", never "fixed".
+  # the scan is listed under incomplete_checks in the report.
   max_requests: 10000
   timeout_seconds: 3600
   # Version check: product versions from nmap and Server / X-Powered-By headers

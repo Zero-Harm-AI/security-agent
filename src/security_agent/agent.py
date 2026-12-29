@@ -8,15 +8,14 @@ steps need a human unless the engagement pre-approves them by ID in
 ``unattended_approvals``. The report is written however the run ends, so
 evidence gathered before an abort is never lost.
 
-Scheduling unattended runs (cron, CI, Kubernetes) and alerting are left to
-whoever deploys the agent. It supports them with one command, exit codes, a
-a timestamped report per run (``report-<UTC time>.json``), and a comparison
-with the most recent earlier report:
+Scheduling unattended runs (cron, CI, Kubernetes), comparing runs and
+alerting are left to whoever deploys the agent. It supports them with one
+command, exit codes, and a timestamped report per run
+(``report-<UTC time>.json``) whose findings carry stable fingerprints:
 
-- 0: the run completed (and, with ``--fail-on-new``, found nothing new)
+- 0: the run completed
 - 1: refused by preflight, or aborted (scope or time window)
 - 2: config file not found
-- 3: ``--fail-on-new`` is set and the run found new findings at that level
 """
 
 from __future__ import annotations
@@ -24,8 +23,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import threading
-import webbrowser
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,9 +45,7 @@ from .components.surface import SOURCE_LABELS
 from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
 from .evidence import EvidenceStore, detectors_available
-from .report_diff import new_at_or_above
 from .scope import Resolver, ScopeError, ScopeGuard, resolve_host
-from .status import StatusLogHandler, StatusServer, StatusTracker
 from .tools import ToolStatus, check_tools, format_tool_table, tool_problems
 
 #: Workflow phases in run order. Reporting always runs last.
@@ -63,9 +58,6 @@ PHASES = (
     ReportingComponent,
 )
 
-#: Exit code when ``--fail-on-new`` finds new findings.
-EXIT_NEW_FINDINGS = 3
-
 
 class Agent:
     def __init__(
@@ -74,12 +66,10 @@ class Agent:
         *,
         auto_approve: bool = False,
         resolver: Resolver = resolve_host,
-        baseline: str | Path | None = None,
     ) -> None:
         self.config = config
         self.scope = ScopeGuard(config.scope, resolver=resolver)
         self._resolver = resolver
-        self.status: StatusTracker | None = None
         evidence_dir = config.reporting.get("evidence_dir", "evidence")
         self.logger = build_logger(evidence_dir=evidence_dir)
         self.evidence = EvidenceStore(
@@ -97,28 +87,12 @@ class Agent:
         deps = (self.scope, self.approval, self.config, self.logger, self.evidence)
         self.components = [phase(*deps) for phase in PHASES]
         self.reporting = self.components[-1]
-        self.reporting.baseline = baseline
         if config.unattended_approvals:
             self.logger.info(
                 "approval: pre-approved high-impact steps (unattended_approvals): %s",
                 ", ".join(config.unattended_approvals),
             )
         self.tool_statuses: list[ToolStatus] = []
-
-    @property
-    def phase_names(self) -> list[str]:
-        """Phase names in run order, for seeding a status tracker."""
-        return [component.phase for component in self.components]
-
-    def enable_status(self, tracker: StatusTracker) -> None:
-        """Report progress to ``tracker`` and mirror the log feed to it.
-
-        The log handler is attached after any redaction filter (added in
-        ``__init__``), so the feed the status page shows is scrubbed exactly
-        like the audit log.
-        """
-        self.status = tracker
-        self.logger.addHandler(StatusLogHandler(tracker))
 
     def check_tools(self, *, strict: bool = False) -> tuple[list[str], list[str]]:
         """Look up the phases' external tools, log the table, and return
@@ -180,10 +154,6 @@ class Agent:
     def run(self, now: datetime | None = None) -> list[Finding]:
         targets = self.scope.targets()
         findings: list[Finding] = []
-        current_phase: str | None = None
-        aborted = False
-        if self.status:
-            self.status.start()
         try:
             # Check every target once, before any phase touches anything.
             for target in targets:
@@ -192,37 +162,18 @@ class Agent:
                 if component is self.reporting:
                     continue
                 self.scope.require_time_window(now)
-                current_phase = component.phase
-                if self.status:
-                    self.status.set_phase(component.phase, "running")
                 try:
-                    phase_findings = component.run(targets)
+                    findings.extend(component.run(targets))
                 except NotImplementedError:
                     self.logger.info("%s: phase not implemented yet; skipping", component.phase)
-                    if self.status:
-                        self.status.set_phase(component.phase, "skipped")
-                else:
-                    findings.extend(phase_findings)
-                    if self.status:
-                        self.status.add_findings(len(phase_findings))
-                        self.status.set_phase(component.phase, "completed")
         except ScopeError as exc:
-            aborted = True
             self.logger.error("Aborting run: %s", exc)
             raise
         except Exception:
-            aborted = True
             self.logger.exception("Aborting run after an unexpected error")
             raise
         finally:
-            if self.status and aborted and current_phase:
-                self.status.set_phase(current_phase, "failed")
-            if self.status:
-                self.status.set_phase(self.reporting.phase, "running")
             self.reporting.run(targets)
-            if self.status:
-                self.status.set_phase(self.reporting.phase, "completed")
-                self.status.finish("aborted" if aborted else "completed")
         return findings
 
 
@@ -263,41 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DIR",
         help="Write the report, audit.log and tool output to DIR instead of the "
              "config's reporting.evidence_dir. Each run's report is "
-             "DIR/report-<UTC time>.json, compared with the latest earlier one in DIR.",
-    )
-    parser.add_argument(
-        "--baseline",
-        metavar="REPORT",
-        help="Compare findings with this earlier report instead of the most recent "
-             "report-<UTC time>.json in the evidence directory.",
-    )
-    parser.add_argument(
-        "--fail-on-new",
-        choices=("confirmed", "lead", "inconclusive"),
-        help=f"Exit with code {EXIT_NEW_FINDINGS} if the run found new findings at this "
-             "confidence or above (confirmed > lead > inconclusive), for CI alerts.",
-    )
-    parser.add_argument(
-        "--status-web",
-        action="store_true",
-        help="Serve a live, read-only status page (phase progress and the redacted "
-             "log feed) on loopback while the run proceeds.",
-    )
-    parser.add_argument(
-        "--status-host",
-        default="127.0.0.1",
-        help="Interface for the status page (default: 127.0.0.1; loopback only).",
-    )
-    parser.add_argument(
-        "--status-port",
-        type=int,
-        default=8765,
-        help="Port for the status page (default: 8765).",
-    )
-    parser.add_argument(
-        "--open-browser",
-        action="store_true",
-        help="Open the status page in a browser when --status-web is set.",
+             "DIR/report-<UTC time>.json; earlier reports are kept.",
     )
     parser.add_argument(
         "--update-cve-data",
@@ -350,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Invalid --evidence-dir: empty path", file=sys.stderr)
             return 1
         config.reporting["evidence_dir"] = args.evidence_dir
-    agent = Agent(config, auto_approve=args.auto_approve, baseline=args.baseline)
+    agent = Agent(config, auto_approve=args.auto_approve)
 
     problems, warnings = agent.preflight(strict=args.strict)
     print(format_tool_table(agent.tool_statuses))
@@ -366,34 +283,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Preflight OK for engagement {config.name!r}.")
         return 0
 
-    server: StatusServer | None = None
-    if args.status_web:
-        tracker = StatusTracker(config.name, agent.phase_names)
-        agent.enable_status(tracker)
-        server = StatusServer(tracker, host=args.status_host, port=args.status_port)
-        url = server.start()
-        print(f"Live status page: {url}")
-        if args.open_browser:
-            webbrowser.open(url)
-
     exit_code = 0
     try:
         agent.run()
     except ScopeError as exc:
         print(f"Aborting: {exc}", file=sys.stderr)
         exit_code = 1
-    else:
-        if args.fail_on_new:
-            new = new_at_or_above(agent.evidence.comparison, args.fail_on_new)
-            if new:
-                print(f"{len(new)} new finding(s) at {args.fail_on_new} or above:", file=sys.stderr)
-                for ref in new:
-                    print(f"  - [{ref['confidence']}] {ref['target']}: {ref['title']}", file=sys.stderr)
-                exit_code = EXIT_NEW_FINDINGS
     finally:
         _print_report_location(agent)
-        if server is not None:
-            _serve_until_interrupt(server)
     return exit_code
 
 
@@ -438,17 +335,6 @@ def _check_only(config_path: str, *, strict: bool) -> int:
     for p in problems:
         print(f"Missing: {p}", file=sys.stderr)
     return 1 if problems else 0
-
-
-def _serve_until_interrupt(server: StatusServer) -> None:
-    """Keep the status page live after the run until the operator interrupts."""
-    print(f"\nRun finished. Status page still live at {server.url} "
-          "-- press Ctrl-C to stop serving and exit.")
-    try:
-        threading.Event().wait()  # Block so the final state stays viewable.
-    except KeyboardInterrupt:
-        pass
-    server.stop()
 
 
 if __name__ == "__main__":

@@ -23,13 +23,14 @@ A run goes through five **phases**, always in the same order:
 | 2 | **Infrastructure** | Read the nameplates: which software answers on those ports, and which version? | Built |
 | 3 | **Known vulnerabilities** | Check the web services found for known, published flaws (CVEs). | Built, runs when configured |
 | 4 | **Web app** | Test the websites, APIs and AI services named in the config. | Built |
-| 5 | **Reporting** | Write everything up, with secrets blacked out, and compare with the last run. | Built, always runs |
+| 5 | **Reporting** | Write everything up, with secrets blacked out, in a new report for this run. | Built, always runs |
 
 There is no automation or scheduling phase. When and how often the agent runs,
-and where alerts go, is set up by whoever deploys it (cron, CI, Kubernetes),
-because that depends on each team's setup. The agent makes that easy: one
-command, exit codes, a report compared with the previous one, and a list of
-pre-approved high-impact steps. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
+how runs are compared, and where alerts go, is set up by whoever deploys it
+(cron, CI, Kubernetes, their own tools), because that depends on each team's
+setup. The agent makes that easy: one command, exit codes, a timestamped
+report per run with stable finding fingerprints, and a list of pre-approved
+high-impact steps. See [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 
 There is no AI model making decisions. The order of the steps is fixed in the
 code, and every step is described in advance by the configuration file. That
@@ -139,7 +140,6 @@ phase cannot switch them off.
 | **Tool preflight** | `tools.py` | Before the run, checks that the outside programs (nmap, ZAP, garak, promptfoo, Schemathesis, mcp-scanner) are installed and prints a found/missing table. `--check` prints only the table. `--strict` refuses to run if any is missing. |
 | **Audit log** | `audit.py` | Writes every step and every approval answer to `audit.log`, one line per entry, so text from a target cannot fake a log line. |
 | **Redaction** | `evidence.py` | Blacks out passwords, tokens, keys and personal data in the report and the log, by field name and by scanning the text with the `zero-harm-ai-detectors` library. |
-| **Status page** | `status.py` | Optional read-only web page on loopback (`--status-web`) that shows phase progress and the redacted log while the run goes. |
 
 The permissions in the config are off by default:
 
@@ -366,13 +366,11 @@ earlier reports are never overwritten. The report holds:
   for LLM apps, OWASP Agentic Top 10, MITRE ATLAS, OWASP API Security Top 10
   (2023) and OWASP Top 10 (2025);
 - whether content scanning for secrets was on;
-- a comparison with the most recent earlier report in the folder (or
-  `--baseline`): each finding has a
-  stable `fingerprint` and is marked `new` or `still_present`, and earlier
-  findings that are gone are listed as `fixed`, or as `not_rechecked` (with
-  the reason) when their phase produced nothing this time or the check that
-  found them stopped early or did not run, such as a nuclei scan that hit its
-  request limit;
+- a stable `fingerprint` on each finding, a `"summary": true` mark on each
+  check's run summary, and `incomplete_checks`: the checks that stopped early
+  or did not run, such as a nuclei scan that hit its request limit. The agent
+  does not compare runs; these let the team's own tools do it reliably (see
+  [Comparing runs](UNATTENDED-RUNS.md#comparing-runs));
 - the high-impact steps the config pre-approved and each time one ran
   without a prompt.
 

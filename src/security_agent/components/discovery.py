@@ -284,7 +284,7 @@ class DiscoveryComponent(Component):
             )]
 
         summary_evidence["open_ports"] = len(open_ports)
-        # Log the result so it reaches the audit log and the live status feed,
+        # Log the result so it reaches the audit log (and the console),
         # not just the report.
         self.logger.info("discovery: %s has %d open port(s)", target, len(open_ports))
         findings = [Finding(

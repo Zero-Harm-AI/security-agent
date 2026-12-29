@@ -16,10 +16,11 @@ found for known, published flaws (CVEs) with nuclei templates from a local
 folder, through the same scoped proxy; it can also match the product versions
 banners reveal (OpenSSL, Apache, OpenSSH, ...) against NVD's CVE data,
 check TLS with nmap's TLS scripts, and check WordPress, Drupal and Joomla
-sites (core version, plugins and themes seen, exposed pages, user listing). Reporting compares each run with the
-previous one. The agent does not schedule itself: whoever deploys it sets up
-cron, CI or similar, using the pre-approved step list, exit codes and report
-comparison described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
+sites (core version, plugins and themes seen, exposed pages, user listing). Each run
+writes its own timestamped report. The agent does not schedule itself or compare
+runs: whoever deploys it sets up cron, CI or similar and compares reports with
+their own tools, using the pre-approved step list, exit codes and report fields
+described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
 
 It tests from the outside, the way an attacker on the internet would, and
 does not log in as a real user to test what sits behind a login. So it finds
@@ -44,7 +45,7 @@ security-agent/
 │   ├── API-SECURITY-CHECKS.md            # API auth/authz checks, Schemathesis, ZAP API scan
 │   ├── CVE-SCAN.md                       # Known vulnerabilities: nuclei, version check (NVD data), TLS check
 │   ├── CMS-CHECKS.md                     # WordPress, Drupal, Joomla: versions, plugins seen, exposed pages
-│   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, report comparison, exit codes
+│   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, comparing reports, exit codes
 │   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
 ├── config/
 │   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
@@ -57,7 +58,7 @@ security-agent/
 │   ├── approval.py              # Human-approval gate (interactive, fail-closed)
 │   ├── audit.py                 # Audit logging (console + evidence/audit.log)
 │   ├── evidence.py              # Evidence store + redacted report writer
-│   ├── report_diff.py           # Finding fingerprints; compare with the previous report
+│   ├── report_format.py         # Report file names and finding fingerprints
 │   ├── tools.py                 # Startup preflight of external tools (found/missing table)
 │   ├── pinned_http.py           # HTTP to pinned, scope-checked addresses, rate-limited
 │   ├── scoped_proxy.py          # Loopback proxy that keeps ZAP/Schemathesis/nuclei on pinned in-scope origins
@@ -77,7 +78,7 @@ security-agent/
 │       ├── ai_llm.py            # C1: garak via a loopback relay
 │       ├── ai_promptfoo.py      # C2: promptfoo red team via the relay, cloud blocked
 │       ├── ai_mcp.py            # C3: MCP metadata fetch + mcp-scanner
-│       └── reporting.py         # Implemented: writes the report, compares with the last one
+│       └── reporting.py         # Implemented: writes the timestamped report
 └── tests/                       # Guardrail, discovery, evidence, and CLI tests
 ```
 
@@ -176,28 +177,10 @@ security-agent --config config/engagement.yaml --strict
 # Full run (phases with nothing configured are skipped):
 security-agent --config config/engagement.yaml
 
-# Unattended run for CI/cron: exit 3 if there are new confirmed findings
-# (compared with the most recent earlier report-<UTC time>.json, or --baseline <report>):
-security-agent --config config/engagement.yaml --fail-on-new confirmed
-
 # Write the report, audit.log and tool output to another folder than the
 # config's reporting.evidence_dir (the run prints the report's path at the end):
 security-agent --config config/engagement.yaml --evidence-dir evidence/nightly
-
-# Full run with a live status page in the browser:
-security-agent --config config/engagement.yaml --status-web --open-browser
 ```
-
-### Live status page
-
-`--status-web` serves a read-only dashboard while the run proceeds: per-phase
-progress (pending / running / completed / skipped / failed), a running findings
-count, and the audit log feed as it is written. It binds to loopback only
-(`127.0.0.1:8765` by default; change with `--status-host` / `--status-port`)
-and accepts no input. The feed is the same stream that reaches `audit.log`, so
-it is redacted the same way; the page never shows raw evidence, requests, or
-responses. After the run finishes the page stays live until you press Ctrl-C.
-Add `--open-browser` to open it automatically.
 
 ## Test
 
@@ -321,17 +304,14 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
 - There is no automation phase. Scheduling and alerting are left to whoever
   deploys the agent; see [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
-- **reporting** also compares the run with the most recent earlier
-  `report-<UTC time>.json` in the evidence directory (or a `report.json` left by
-  an older version) or `--baseline`: findings get a stable
-  `fingerprint` and a `new` / `still_present` status, and the `comparison`
-  section lists new, fixed and not-rechecked findings. A finding is only
-  called fixed when the check that found it ran to the end; if that check
-  stopped early (for example nuclei hit its request limit) or did not run, it
-  is not rechecked, with the reason. Each check's run summary ("Discovery
-  scan completed: 4 open port(s)") stays in the report but is left out of the
-  comparison and its counts. `--fail-on-new <level>`
-  exits with code 3 when there are new findings at that confidence or above.
+- **reporting** writes a new `report-<UTC time>.json` each run and does not
+  compare it with earlier ones. Each finding has a stable `fingerprint`, each
+  check's run summary ("Discovery scan completed: 4 open port(s)") is marked
+  `"summary": true`, and `incomplete_checks` lists checks that stopped early
+  (for example nuclei hit its request limit) or did not run, so a finding
+  missing from the next report can be told apart from a fixed one. Which
+  fields to compare on: "Comparing runs" in
+  [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md#comparing-runs).
 
 Approval rules: actions within standing permissions pass (or prompt, if
 `require_human_approval: true`); actions beyond them always need approval;
