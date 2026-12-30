@@ -27,6 +27,7 @@ import pytest
 from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
 from zero_harm_ai_probe.agent import Agent
 from zero_harm_ai_probe.components import WebAppComponent, ai_llm, ai_mcp
+from zero_harm_ai_probe.components.base import PhaseSkipped
 from zero_harm_ai_probe.config import (
     DEFAULT_GARAK_PROBES,
     AISurfaces,
@@ -353,7 +354,7 @@ def test_webapp_tools_follow_configured_surfaces(tmp_path):
 
 
 def test_webapp_without_surfaces_is_still_skipped(tmp_path):
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(PhaseSkipped):
         _component(_cfg(tmp_path)).run([DOMAIN])
 
 

@@ -24,7 +24,7 @@ from tests._helpers import fake_resolver, make_config, make_deps
 from zero_harm_ai_probe.agent import Agent
 from zero_harm_ai_probe.approval import UNATTENDED_STEPS
 from zero_harm_ai_probe.components import vuln_scan
-from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.base import Finding, PhaseSkipped
 from zero_harm_ai_probe.components.vuln_scan import (
     VulnScanComponent,
     build_command,
@@ -387,7 +387,7 @@ def test_disabled_phase_is_skipped_and_needs_no_tool(tmp_path):
     cfg = make_config(tmp_path)
     comp = VulnScanComponent(*make_deps(cfg))
     assert comp.required_tools == ()
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(PhaseSkipped):
         comp.run([DOMAIN])
 
 

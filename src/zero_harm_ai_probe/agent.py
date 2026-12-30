@@ -43,7 +43,7 @@ from .components import (
     VulnScanComponent,
     WebAppComponent,
 )
-from .components.base import Finding
+from .components.base import Finding, PhaseSkipped
 from .components.surface import SOURCE_LABELS
 from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
@@ -165,6 +165,8 @@ class Agent:
                 self.scope.require_time_window(now)
                 try:
                     findings.extend(component.run(targets))
+                except PhaseSkipped as skipped:
+                    self.logger.info("%s: skipping, %s", component.phase, skipped)
                 except NotImplementedError:
                     self.logger.info("%s: phase not implemented yet; skipping", component.phase)
         except ScopeError as exc:

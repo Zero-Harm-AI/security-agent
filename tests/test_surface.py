@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 
 from zero_harm_ai_probe.agent import PHASES, Agent
+from zero_harm_ai_probe.components.base import PhaseSkipped
 from zero_harm_ai_probe.components.surface import (
     CERTSPOTTER_URL,
     SUGGESTION_PREFIX,
@@ -69,7 +70,7 @@ def _titles(findings):
 
 
 def test_disabled_phase_is_skipped(tmp_path):
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(PhaseSkipped):
         _component(make_config(tmp_path), FakeCT()).run([])
 
 

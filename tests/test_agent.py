@@ -36,6 +36,21 @@ def test_run_completes_and_writes_report(tmp_path, monkeypatch):
     assert "findings" in json.loads(report.read_text())
 
 
+def test_phases_turned_off_in_config_log_why_they_are_skipped(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("sys.stdin", None)
+    a = _agent(tmp_path)
+    a.logger.addHandler(caplog.handler)  # The audit logger does not propagate.
+    try:
+        a.run()
+    finally:
+        a.logger.removeHandler(caplog.handler)
+    messages = [r.getMessage() for r in caplog.records]
+    assert "surface: skipping, turned off in the config (surface_discovery.enabled is false)" in messages
+    assert "vulnscan: skipping, turned off in the config (vuln_scan.enabled is false)" in messages
+    assert any(m.startswith("webapp: skipping, nothing configured") for m in messages)
+    assert not any("not implemented" in m for m in messages)
+
+
 def test_preflight_blocks_outside_time_window(tmp_path):
     a = _agent(tmp_path, time_windows=["2026-11-01T00:00Z/2026-11-03T00:00Z"])
     problems, _ = a.preflight(now=datetime(2026, 12, 1, tzinfo=timezone.utc))

@@ -67,7 +67,7 @@ from ..approval import ActionRequest
 from ..config import EngagementConfig, VulnScan, endpoint_host, parse_network
 from ..pinned_http import Endpoint, PinnedClient, RateLimiter
 from ..scoped_proxy import Route, ScopedProxy, virtual_authority
-from .base import Component, Finding
+from .base import Component, Finding, PhaseSkipped
 from .cms_check import CmsCheck
 from .tls_check import TlsCheck
 from .zap_active import INJECTION_CWES
@@ -321,7 +321,7 @@ class VulnScanComponent(Component):
     def run(self, targets: list[str]) -> list[Finding]:
         vs = self.config.vuln_scan
         if not vs.enabled:
-            raise NotImplementedError("Known-vulnerability scan: vuln_scan is not enabled.")
+            raise PhaseSkipped("turned off in the config (vuln_scan.enabled is false)")
         findings = self._scan(vs)
         for finding in findings:
             self.evidence.record(finding)

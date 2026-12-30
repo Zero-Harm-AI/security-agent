@@ -55,7 +55,7 @@ from .ai_mcp import MCPScanCheck
 from .ai_promptfoo import PromptfooCheck
 from .api_auth import ApiAuthCheck
 from .api_schemathesis import SchemathesisCheck
-from .base import Component, Finding
+from .base import Component, Finding, PhaseSkipped
 from .vuln_scan import discovered_service_urls
 from .zap_active import ZapActiveCheck, ZapApiScanCheck
 from .zap_passive import ZapPassiveCheck
@@ -157,8 +157,8 @@ class WebAppComponent(Component):
         for url in dropped:
             self.logger.warning("webapp: discovered web service %s is not in scope; not crawled", url)
         if not surfaces and not scan and not apis and not discovered:
-            raise NotImplementedError(
-                "WebApp phase: nothing configured (no webapp.start_urls, ai_surfaces or apis)"
+            raise PhaseSkipped(
+                "nothing configured (no webapp.start_urls, ai_surfaces or apis)"
                 + (", and the port scan found no in-scope web services."
                    if scan.include_discovered_services else ".")
             )

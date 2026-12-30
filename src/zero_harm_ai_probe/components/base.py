@@ -17,6 +17,14 @@ from ..taxonomy import normalize_taxonomy
 Confidence = Literal["confirmed", "lead", "inconclusive"]
 
 
+class PhaseSkipped(Exception):
+    """Raised by ``Component.run`` when the config turns the phase off or gives it nothing to do.
+
+    The message says why (e.g. "turned off in the config (vuln_scan.enabled is false)");
+    the pipeline logs it and moves on to the next phase.
+    """
+
+
 @dataclass
 class Finding:
     phase: str

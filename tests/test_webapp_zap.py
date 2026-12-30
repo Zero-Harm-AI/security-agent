@@ -23,7 +23,7 @@ from tests._helpers import fake_resolver, make_config, make_deps, sequence_resol
 from zero_harm_ai_probe.agent import Agent
 from zero_harm_ai_probe.components import WebAppComponent, web_crawl, zap_passive
 from zero_harm_ai_probe.components import webapp as webapp_module
-from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.components.base import Finding, PhaseSkipped
 from zero_harm_ai_probe.config import (
     DEFAULT_SKIP_URL_PATTERNS,
     ConfigError,
@@ -583,7 +583,7 @@ def _discovered_run(tmp_path, site, services, **scan):
 
 
 def test_discovered_services_are_not_crawled_by_default(tmp_path, site, zap):
-    with pytest.raises(NotImplementedError, match="nothing configured"):
+    with pytest.raises(PhaseSkipped, match="nothing configured"):
         _discovered_run(tmp_path / "a", site, [_service(DOMAIN, site.port)])
     assert site.requests == []
     comp, findings = _discovered_run(tmp_path / "b", site, [_service("127.0.0.1", site.port)],
@@ -621,7 +621,7 @@ def test_configured_start_url_wins_over_a_discovered_one(tmp_path, site, zap):
 
 
 def test_only_out_of_scope_discoveries_skip_the_phase(tmp_path, site, zap):
-    with pytest.raises(NotImplementedError, match="found no in-scope web services"):
+    with pytest.raises(PhaseSkipped, match="found no in-scope web services"):
         _discovered_run(tmp_path, site, [_service("10.0.5.0/24", 80, host="192.168.7.7")],
                         include_discovered_services=True)
     assert site.requests == []

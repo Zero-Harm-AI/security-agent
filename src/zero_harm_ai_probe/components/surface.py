@@ -43,7 +43,7 @@ from typing import Any
 
 from ..config import SurfaceDiscovery, is_hostname, normalize_domain, surface_root_problem
 from ..scope import ScopeError
-from .base import Component, Finding
+from .base import Component, Finding, PhaseSkipped
 
 CERTSPOTTER_HOST = "api.certspotter.com"
 CERTSPOTTER_URL = f"https://{CERTSPOTTER_HOST}/v1/issuances"
@@ -136,7 +136,7 @@ class SurfaceComponent(Component):
     def run(self, targets: list[str]) -> list[Finding]:
         sd = self.config.surface_discovery
         if not sd.enabled:
-            raise NotImplementedError("Attack-surface discovery: surface_discovery is not enabled.")
+            raise PhaseSkipped("turned off in the config (surface_discovery.enabled is false)")
         findings: list[Finding] = []
         for root in sd.roots:
             findings.extend(self._discover(sd, root))
