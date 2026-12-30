@@ -1,8 +1,5 @@
 # zero-harm-ai-probe
 
-Formerly `security-agent`. The command is now `zhai-probe` and the Python
-package is `zero_harm_ai_probe`.
-
 An **authorized, human-supervised** security testing agent for websites, APIs
 and AI (LLM and MCP) endpoints.
 The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/SECURITY-TESTING-ARCHITECTURE.md): the agent
@@ -25,6 +22,9 @@ writes its own timestamped report. The agent does not schedule itself or compare
 runs: whoever deploys it sets up cron, CI or similar and compares reports with
 their own tools, using the pre-approved step list, exit codes and report fields
 described in [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
+
+The package is `zero-harm-ai-probe`, the command is `zhai-probe` and the
+Python import is `zero_harm_ai_probe`.
 
 It tests from the outside, the way an attacker on the internet would, and
 does not log in as a real user to test what sits behind a login. So it finds
