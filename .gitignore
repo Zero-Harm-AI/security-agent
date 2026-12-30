@@ -11,6 +11,9 @@ dist/
 
 # Engagement-specific config and evidence must never be committed
 config/engagement.yaml
+# Engagements against real sites or this machine stay local
+config/engagement.zeroharmai.yaml
+config/engagement.local.yaml
 evidence/
 *.log
 

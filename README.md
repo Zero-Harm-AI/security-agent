@@ -3,8 +3,9 @@
 Formerly `security-agent`. The command is now `zhai-probe` and the Python
 package is `zero_harm_ai_probe`.
 
-Scaffolding for an **authorized, human-supervised** security testing agent.
-The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](docs/SECURITY-TESTING-ARCHITECTURE.md): the agent
+An **authorized, human-supervised** security testing agent for websites, APIs
+and AI (LLM and MCP) endpoints.
+The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/SECURITY-TESTING-ARCHITECTURE.md): the agent
 only ever acts within a pre-approved engagement scope, proposes bounded actions,
 and defers to a human for anything beyond its standing permissions. The
 discovery, infrastructure and reporting phases are implemented. The webapp
@@ -23,7 +24,7 @@ sites (core version, plugins and themes seen, exposed pages, user listing). Each
 writes its own timestamped report. The agent does not schedule itself or compare
 runs: whoever deploys it sets up cron, CI or similar and compares reports with
 their own tools, using the pre-approved step list, exit codes and report fields
-described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
+described in [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
 
 It tests from the outside, the way an attacker on the internet would, and
 does not log in as a real user to test what sits behind a login. So it finds
@@ -31,16 +32,20 @@ unpatched known flaws, outdated CMS sites and plugins, weak passwords,
 broken API access control, injection bugs, missing security
 headers and weak TLS, but not phishing, insiders or stolen sessions,
 supply-chain compromise or zero-days. See
-[What it protects against, and what it doesn't](docs/AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt).
+[What it protects against, and what it doesn't](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt).
 
 ## Layout
 
 ```
 zero-harm-ai-probe/
 ├── pyproject.toml               # Package metadata, deps, console entry point
+├── LICENSE                      # Apache License 2.0
+├── NOTICE                       # Copyright and attribution notice
+├── THIRD-PARTY-NOTICES.md       # MITRE ATLAS and OWASP data used for labels
+├── SECURITY.md                  # How to report a vulnerability in this tool
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
-│   ├── AGENT-ARCHITECTURE.md             # How the scaffold is built + agent designs
+│   ├── AGENT-ARCHITECTURE.md             # How the agent is built + agent designs
 │   ├── AI-SECURITY-ROADMAP.md            # Coverage, main gaps, planned AI checks
 │   ├── AI-SURFACE-CHECKS.md              # garak / promptfoo / MCP checks: config, guardrails
 │   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
@@ -115,20 +120,20 @@ Linux. You do **not** need a Linux machine.
     a second LLM prober) is a Node CLI: `brew install promptfoo`. They are only
     checked for when an LLM endpoint's `probers` names them or the engagement
     lists an MCP server; see
-    [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md).
+    [`docs/AI-SURFACE-CHECKS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/AI-SURFACE-CHECKS.md).
   - **OWASP ZAP** 2.12+ (webapp phase, passive web scan) needs Java 17+. On
     macOS, `brew install --cask zap` and set `webapp.zap_command` to
     `/Applications/ZAP.app/Contents/Java/zap.sh`. It is only checked for when
     the engagement lists `webapp.start_urls`, turns on
     `webapp.include_discovered_services`, or lists an API with `zap_api_scan`; see
-    [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md) and
-    [`docs/WEBAPP-ACTIVE-SCAN.md`](docs/WEBAPP-ACTIVE-SCAN.md).
+    [`docs/WEBAPP-PASSIVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/WEBAPP-PASSIVE-SCAN.md) and
+    [`docs/WEBAPP-ACTIVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/WEBAPP-ACTIVE-SCAN.md).
   - **Schemathesis** (webapp phase, API fuzzing) is a Python CLI:
     `uv tool install --python 3.13 schemathesis`. It is only checked for when
     an API enables it; see
-    [`docs/API-SECURITY-CHECKS.md`](docs/API-SECURITY-CHECKS.md).
+    [`docs/API-SECURITY-CHECKS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/API-SECURITY-CHECKS.md).
   - To try all of these for real on your own machine, see
-    [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md): Juice Shop, VAmPI, Ollama and
+    [`docs/LAB-SETUP.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/LAB-SETUP.md): Juice Shop, VAmPI, Ollama and
     Damn Vulnerable MCP Server on 127.0.0.1, with `config/engagement.lab.yaml`.
     Before a lab run, check the pieces are up: `colima status` (if you use
     Colima), `docker ps`, and `curl http://127.0.0.1:11434/`, which should
@@ -139,7 +144,7 @@ Linux. You do **not** need a Linux machine.
     [nuclei-templates](https://github.com/projectdiscovery/nuclei-templates)
     folder (a `git clone` at a release tag); the agent never downloads or
     updates templates. It is only checked for when `vuln_scan.enabled` is
-    true; see [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md).
+    true; see [`docs/CVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/CVE-SCAN.md).
   - Tools used by the not-yet-implemented work (mitmproxy, Playwright,
     Wireshark, …) are likewise cross-platform.
 
@@ -203,7 +208,7 @@ what to do and its evidence (confirmed findings open, the rest one click
 away), the checks that stopped early, the risk-list tags, the pre-approved
 steps that ran, and what each check did. Each finding shows its severity and
 who rated it: the tool that found it (nuclei, ZAP, promptfoo, NVD data), or
-zhai-probe for its own checks ([docs/SEVERITY.md](docs/SEVERITY.md) lists
+zhai-probe for its own checks ([docs/SEVERITY.md](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/SEVERITY.md) lists
 each rating and why). Long lists and text are cut,
 with a note; the JSON keeps everything. Text from the targets and from
 chatbot answers is shown as plain text only, and the page's
@@ -240,7 +245,8 @@ missing tool blocks the run when it is listed in the config's top-level
 passed. `required_tools` can also name tools no phase declares yet.
 
 `agent.run()` then scope-checks every target and executes the phases in order.
-Implemented phases run; phases still stubbed are logged and skipped. A scope or
+A phase that is turned off in the config, or has nothing to check, is logged
+with the reason and skipped. A scope or
 time-window violation, or any unexpected error, aborts the run (fail closed),
 and the report is still written with whatever was found before the abort.
 
@@ -253,7 +259,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   configured root and reports those not in scope as `inconclusive`
   suggestions. The target is never contacted, only the root names are sent,
   and nothing it finds is scanned. See
-  [`docs/ATTACK-SURFACE.md`](docs/ATTACK-SURFACE.md).
+  [`docs/ATTACK-SURFACE.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/ATTACK-SURFACE.md).
 - **discovery** — builds a conservative `nmap` command (no version detection
   unless `active_scanning` is enabled). A port scan is active scanning, so it
   runs only when `active_scanning` is permitted or a human approves it. The raw
@@ -292,7 +298,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   a local copy of NVD's CVE data (`zhai-probe --update-cve-data DIR`); with
   `tls_check: true` it runs nmap's TLS scripts (protocols, ciphers,
   certificate, Heartbleed and similar) on the in-scope TLS ports. See
-  [`docs/CVE-SCAN.md`](docs/CVE-SCAN.md). With `cms_check: true` it looks for
+  [`docs/CVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/CVE-SCAN.md). With `cms_check: true` it looks for
   WordPress, Drupal and Joomla and, on those sites only, reads the core
   version, the plugins and themes seen, exposed pages and listable user
   names, then runs nuclei's templates for the plugins found (step
@@ -302,32 +308,32 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   list of common passwords against the CMS login (WordPress, Drupal, Joomla)
   for those user names and reports any that work (step `cms_login_guessing`;
   needs `active_scanning` and `destructive_checks`). See
-  [`docs/CMS-CHECKS.md`](docs/CMS-CHECKS.md).
+  [`docs/CMS-CHECKS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/CMS-CHECKS.md).
 - **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
   request budget) and OWASP ZAP runs its passive rules over the recorded
   traffic without sending anything. With
   `webapp.include_discovered_services: true` (off by default) the crawl also
   starts at every in-scope website the port scan found (see
-  [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md)). Then the AI
+  [`docs/WEBAPP-PASSIVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/WEBAPP-PASSIVE-SCAN.md)). Then the AI
   surface checks listed under `ai_surfaces` (garak and promptfoo against LLM
   endpoints, mcp-scanner against MCP servers; see
-  [`docs/AI-SURFACE-CHECKS.md`](docs/AI-SURFACE-CHECKS.md)). Optionally, an
+  [`docs/AI-SURFACE-CHECKS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/AI-SURFACE-CHECKS.md)). Optionally, an
   active web scan: ZAP's injection and XSS rules attack the crawled pages
   through a loopback proxy that only reaches the pinned start-URL origins
-  ([`docs/WEBAPP-ACTIVE-SCAN.md`](docs/WEBAPP-ACTIVE-SCAN.md)). And for each
+  ([`docs/WEBAPP-ACTIVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/WEBAPP-ACTIVE-SCAN.md)). And for each
   API under `apis`: authentication and authorization checks with test
   identities (JWT flaws, tokens after logout, BOLA, function-level access,
   mass assignment), Schemathesis and a ZAP API scan from the OpenAPI file,
   then password guessing and a lockout probe on named test accounts
-  ([`docs/API-SECURITY-CHECKS.md`](docs/API-SECURITY-CHECKS.md)). The active
+  ([`docs/API-SECURITY-CHECKS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/API-SECURITY-CHECKS.md)). The active
   scans, writes and login attacks are high impact, so they always need a
   human at the terminal. With nothing configured the phase is skipped. ZAP's
   own spider is deliberately not used, because it would bypass the scope
   check, DNS pinning and rate limit; see "Why not ZAP's spider?" in
-  [`docs/WEBAPP-PASSIVE-SCAN.md`](docs/WEBAPP-PASSIVE-SCAN.md).
+  [`docs/WEBAPP-PASSIVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/WEBAPP-PASSIVE-SCAN.md).
 - There is no automation phase. Scheduling and alerting are left to whoever
-  deploys the agent; see [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
+  deploys the agent; see [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
 - **reporting** writes a new `report-<UTC time>.json` each run and does not
   compare it with earlier ones. Each finding has a stable `fingerprint`, each
   check's run summary ("Discovery scan completed: 4 open port(s)") is marked
@@ -335,7 +341,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   (for example nuclei hit its request limit) or did not run, so a finding
   missing from the next report can be told apart from a fixed one. Which
   fields to compare on: "Comparing runs" in
-  [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md#comparing-runs).
+  [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md#comparing-runs).
 
 Approval rules: actions within standing permissions pass (or prompt, if
 `require_human_approval: true`); actions beyond them always need approval;
@@ -346,13 +352,36 @@ high-impact step the engagement names in `unattended_approvals` (for example
 `[zap_active_scan, api_mass_assignment, nuclei_cve_scan]`): it runs without a prompt, but only
 with its standing permission, in-scope targets and inside the time window.
 Each use is listed in the report. LLM endpoints with `can_take_actions:
-true` can never be listed. See [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
+true` can never be listed. See [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
 Every decision is written to `<evidence_dir>/audit.log`.
 
 ## Status
 
-Implementing a remaining phase means filling in that component's `run` method,
-keeping every target it derives itself (e.g. discovered hosts) behind
+All phases are implemented. The project is at an early (0.x) stage, so
+config fields and report fields may still change between releases.
+
+Adding a check means writing a component (or extending one) whose `run` method
+keeps every target it derives itself (e.g. discovered hosts) behind
 `ScopeGuard.require` and honoring the exclusions it returns, every action beyond standing
 permissions behind the `ApprovalGate`, and recording findings via the injected
 `EvidenceStore` so the reporting phase picks them up.
+
+## Use only with permission
+
+Run zhai-probe only against systems you own or have written permission to
+test. Scanning other people's systems can be illegal even when nothing is
+damaged. The scope and approval checks keep each run inside what the
+engagement config allows, but they cannot tell whether that config is
+authorized: that part is up to you.
+
+## Reporting security issues
+
+If you find a way to make the tool step outside its scope, skip an approval,
+or leak a secret, please report it privately as described in
+[`SECURITY.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/SECURITY.md), not in a public issue.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/LICENSE). See
+[`NOTICE`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/NOTICE) and [`THIRD-PARTY-NOTICES.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/THIRD-PARTY-NOTICES.md) for
+the MITRE ATLAS and OWASP data it includes.

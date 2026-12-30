@@ -28,7 +28,7 @@ def test_all_phases_are_wired(tmp_path):
 
 
 def test_run_completes_and_writes_report(tmp_path, monkeypatch):
-    # Stubbed phases are skipped; reporting still writes a report.
+    # Phases with nothing to do are skipped; reporting still writes a report.
     monkeypatch.setattr("sys.stdin", None)  # No human: discovery is denied.
     _agent(tmp_path).run()
     report = report_file(tmp_path / "evidence")

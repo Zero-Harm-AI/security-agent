@@ -1,14 +1,28 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "zero-harm-ai-probe"
 version = "0.0.1"
-description = "Scaffolding for an authorized, human-supervised security testing agent"
+description = "Authorized, human-supervised security testing for websites, APIs and AI (LLM and MCP) endpoints"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md"]
+authors = [{ name = "Zero Harm AI" }]
+keywords = ["security", "penetration-testing", "vulnerability-scanner", "llm", "mcp", "owasp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: System Administrators",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+]
 dependencies = [
     "pyyaml>=6.0,<7",
     "zero-harm-ai-detectors>=0.2.12,<0.3",
@@ -19,6 +33,12 @@ dev = [
     "pytest>=8.0,<10",
     "ruff>=0.5",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Zero-Harm-AI/zero-harm-ai-probe"
+Documentation = "https://github.com/Zero-Harm-AI/zero-harm-ai-probe/tree/main/docs"
+Issues = "https://github.com/Zero-Harm-AI/zero-harm-ai-probe/issues"
+Security = "https://github.com/Zero-Harm-AI/zero-harm-ai-probe/security/policy"
 
 [project.scripts]
 zhai-probe = "zero_harm_ai_probe.agent:main"

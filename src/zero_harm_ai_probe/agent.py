@@ -1,8 +1,8 @@
 """Agent entry point.
 
 Loads an engagement config, enforces scope, and runs the workflow phases in
-order. Implemented phases run; phases still stubbed are logged and skipped so
-the pipeline completes. Anything beyond standing permissions goes through the
+order. A phase that is turned off, or has nothing to check, is logged with the
+reason and skipped so the pipeline completes. Anything beyond standing permissions goes through the
 approval gate, and scope or time-window violations abort the run. High-impact
 steps need a human unless the engagement pre-approves them by ID in
 ``unattended_approvals``. The report is written however the run ends, so

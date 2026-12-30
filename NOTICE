@@ -1,0 +1,9 @@
+zero-harm-ai-probe
+Copyright 2026 Zero Harm AI
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes tactic and technique IDs and names from MITRE ATLAS Data
+(Copyright 2021-2026 MITRE, Apache License 2.0) and the IDs and titles of
+OWASP Top 10 lists. Details and the original license terms are in
+THIRD-PARTY-NOTICES.md.
