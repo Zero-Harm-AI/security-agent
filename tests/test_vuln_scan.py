@@ -1,7 +1,7 @@
 """Known-vulnerability (CVE) scan with nuclei templates (roadmap E1).
 
 nuclei does not run. A stand-in script on disk is started with the argv and
-environment the agent builds; like real nuclei it reads the ``-l`` targets
+environment zhai-probe builds; like real nuclei it reads the ``-l`` targets
 file and sends its probes through ``-proxy``, so the scoped proxy's routing,
 method filter, budget and refusals are what is under test. It writes JSONL
 results in nuclei's format to ``-o``.
@@ -21,8 +21,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests._helpers import fake_resolver, make_config, make_deps
-from zero_harm_ai_probe.agent import Agent
 from zero_harm_ai_probe.approval import UNATTENDED_STEPS
+from zero_harm_ai_probe.cli import Probe
 from zero_harm_ai_probe.components import vuln_scan
 from zero_harm_ai_probe.components.base import Finding, PhaseSkipped
 from zero_harm_ai_probe.components.vuln_scan import (
@@ -170,7 +170,7 @@ def nuclei(tmp_path, monkeypatch):
     script.write_text(f"#!{sys.executable}\n{FAKE_NUCLEI}")
     script.chmod(0o755)
     monkeypatch.setattr(vuln_scan, "POLL_SECONDS", 0.05)
-    # Must never reach nuclei: the agent passes only an allowlisted environment.
+    # Must never reach nuclei: zhai-probe passes only an allowlisted environment.
     monkeypatch.setenv("ENABLE_CLOUD_UPLOAD", "true")
     monkeypatch.setenv("PDCP_API_KEY", "secret-pdcp-key")
     monkeypatch.setenv("HTTPS_PROXY", "http://corp-proxy.example:3128")
@@ -269,7 +269,7 @@ def test_nuclei_gets_an_isolated_environment(tmp_path, target, nuclei):
         assert name not in env
     assert env["HOME"] != os.environ.get("HOME")
     assert env["NUCLEI_CONFIG_DIR"].startswith(env["HOME"])
-    # macOS adds __CF_USER_TEXT_ENCODING to every new process itself; the agent does not pass it.
+    # macOS adds __CF_USER_TEXT_ENCODING to every new process itself; zhai-probe does not pass it.
     seen = {name for name in env if not name.startswith("__CF_")}
     assert seen <= set(vuln_scan.ENV_KEEP) | {
         "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "NUCLEI_CONFIG_DIR",
@@ -453,8 +453,8 @@ def test_preflight_checks_vuln_scan_urls_and_tool(tmp_path):
     cfg = make_config(tmp_path)
     cfg.vuln_scan = VulnScan(enabled=True, templates="/t", urls=["http://outside.example.org/"],
                              nuclei_command="nuclei")
-    agent = Agent(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]}))
-    problems, _ = agent.preflight()
+    probe = Probe(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]}))
+    problems, _ = probe.preflight()
     assert any("vuln_scan.urls[0]: host 'outside.example.org' is not in the authorized scope" in p
                for p in problems)
-    assert any(s.name == "nuclei" and "vulnscan" in s.needed_by for s in agent.tool_statuses)
+    assert any(s.name == "nuclei" and "vulnscan" in s.needed_by for s in probe.tool_statuses)

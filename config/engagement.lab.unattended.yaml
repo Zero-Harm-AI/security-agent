@@ -61,7 +61,7 @@ reporting:
 # bring the lab up one tool at a time. Use --strict to require all of them.
 required_tools: ["nmap"]
 
-# Passive web scan: the agent crawls (GET only), ZAP analyzes the recorded HAR.
+# Passive web scan: zhai-probe crawls (GET only), ZAP analyzes the recorded HAR.
 # Juice Shop is a single-page app, so the crawl finds few links; the search
 # URL is listed so the active scan has a parameter to attack.
 webapp:
@@ -76,7 +76,7 @@ webapp:
   fetch_robots: true
   zap_command: "/Applications/ZAP.app/Contents/Java/zap.sh"   # brew install --cask zap
   zap_timeout_seconds: 900
-  # ZAP active scan: injection and XSS rules, GET only, through the agent's
+  # ZAP active scan: injection and XSS rules, GET only, through zhai-probe's
   # loopback proxy. Always asks at the terminal (attack traffic).
   active_scan:
     enabled: true

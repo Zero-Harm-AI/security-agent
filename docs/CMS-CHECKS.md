@@ -95,7 +95,7 @@ cannot check the site; the summary's `refused_method` counts the POSTs.
 ### Weak passwords on the login
 
 With `cms_login_guessing: true` (off by default), the check also tries to log
-in. It is the one place the agent moves from reading the site to acting on it,
+in. It is the one place zhai-probe moves from reading the site to acting on it,
 so it is gated hard and kept small:
 
 - **All three CMSes.** WordPress `wp-login.php`, Drupal `/user/login` and
@@ -236,7 +236,7 @@ A successful login is confirmed.
 - Joomla user listing is not checked: Joomla has no standard way to list
   users without a login.
 - No logged-in checks: plugins visible only to logged-in users, and nuclei
-  templates that need credentials, are out of reach. The agent tests only
+  templates that need credentials, are out of reach. zhai-probe tests only
   from the outside. The weak-password check stays outside-in too: it only
   *tries* to log in with common passwords, and reports which user names have
   one; it does nothing once logged in.

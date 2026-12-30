@@ -3,8 +3,8 @@
 import shutil
 
 from tests._helpers import fake_resolver, make_config
-from zero_harm_ai_probe import agent as agent_mod
-from zero_harm_ai_probe.agent import PHASES, Agent, main
+from zero_harm_ai_probe import cli as cli_mod
+from zero_harm_ai_probe.cli import PHASES, Probe, main
 from zero_harm_ai_probe.components import (
     DiscoveryComponent,
     InfrastructureComponent,
@@ -73,7 +73,7 @@ def test_table_lists_found_and_missing():
 
 def test_agent_preflight_includes_tool_check(tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
-    a = Agent(make_config(tmp_path), resolver=fake_resolver())
+    a = Probe(make_config(tmp_path), resolver=fake_resolver())
     problems, warnings = a.preflight()
     assert problems == [] and any("nmap" in w for w in warnings)
     assert [s.name for s in a.tool_statuses] == ["nmap"]
@@ -87,7 +87,7 @@ def test_agent_preflight_honors_config_required_tools(tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     cfg = make_config(tmp_path)
     cfg.required_tools = ["nmap"]
-    problems, _ = Agent(cfg, resolver=fake_resolver()).preflight()
+    problems, _ = Probe(cfg, resolver=fake_resolver()).preflight()
     assert any("Required tool 'nmap'" in p for p in problems)
 
 
@@ -149,7 +149,7 @@ def test_cli_check_reads_required_tools_from_config(tmp_path, monkeypatch, capsy
 def test_cli_strict_refuses_full_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     monkeypatch.setattr(
-        agent_mod.ScopeGuard, "resolution_problems", lambda self, resolver: ([], [])
+        cli_mod.ScopeGuard, "resolution_problems", lambda self, resolver: ([], [])
     )
     path = tmp_path / "e.yaml"
     path.write_text(VALID_YAML % (tmp_path / "ev"))

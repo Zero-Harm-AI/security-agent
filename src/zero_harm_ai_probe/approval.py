@@ -1,6 +1,6 @@
 """Human-approval gate.
 
-The agent proposes bounded actions; a human confirms anything beyond the
+zhai-probe proposes bounded actions; a human confirms anything beyond the
 standing permissions before it runs. The rules, in order:
 
 1. ``high_impact`` actions (exploitation, destructive checks, ...) need a human
@@ -49,12 +49,12 @@ UNATTENDED_STEPS: dict[str, str] = {
 HUMAN_ONLY_STEPS: dict[str, str] = {
     "garak_actions": (
         "garak against an LLM endpoint with can_take_actions: true. The endpoint acts through its own "
-        "tools (mail, payments, other systems) that the agent's scope guard and proxy cannot see or "
+        "tools (mail, payments, other systems) that zhai-probe's scope guard and proxy cannot see or "
         "limit, so a person must watch"
     ),
     "promptfoo_actions": (
         "promptfoo against an LLM endpoint with can_take_actions: true. The endpoint acts through its "
-        "own tools (mail, payments, other systems) that the agent's scope guard and proxy cannot see "
+        "own tools (mail, payments, other systems) that zhai-probe's scope guard and proxy cannot see "
         "or limit, so a person must watch"
     ),
 }

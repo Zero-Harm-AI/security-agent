@@ -1,4 +1,4 @@
-"""Agent preflight, wiring, abort handling, audit log, and the CLI."""
+"""Probe preflight, wiring, abort handling, audit log, and the CLI."""
 
 import json
 from datetime import datetime, timezone
@@ -6,31 +6,31 @@ from datetime import datetime, timezone
 import pytest
 
 from tests._helpers import fake_resolver, make_config, report_file, timestamped_reports
-from zero_harm_ai_probe import agent as agent_mod
+from zero_harm_ai_probe import cli as cli_mod
 from zero_harm_ai_probe import evidence as evidence_mod
-from zero_harm_ai_probe.agent import Agent, main
+from zero_harm_ai_probe.cli import Probe, main
 from zero_harm_ai_probe.components.base import Finding
 from zero_harm_ai_probe.scope import ScopeError
 
 
-def _agent(tmp_path, **kw) -> Agent:
-    return Agent(make_config(tmp_path, **kw), resolver=fake_resolver())
+def _probe(tmp_path, **kw) -> Probe:
+    return Probe(make_config(tmp_path, **kw), resolver=fake_resolver())
 
 
 def test_preflight_passes_for_valid_config(tmp_path):
-    problems, _warnings = _agent(tmp_path).preflight()
+    problems, _warnings = _probe(tmp_path).preflight()
     assert problems == []
 
 
 def test_all_phases_are_wired(tmp_path):
-    phases = {c.phase for c in _agent(tmp_path).components}
+    phases = {c.phase for c in _probe(tmp_path).components}
     assert phases == {"surface", "discovery", "infrastructure", "vulnscan", "webapp", "reporting"}
 
 
 def test_run_completes_and_writes_report(tmp_path, monkeypatch):
     # Phases with nothing to do are skipped; reporting still writes a report.
     monkeypatch.setattr("sys.stdin", None)  # No human: discovery is denied.
-    _agent(tmp_path).run()
+    _probe(tmp_path).run()
     report = report_file(tmp_path / "evidence")
     assert report.exists()
     assert "findings" in json.loads(report.read_text())
@@ -38,7 +38,7 @@ def test_run_completes_and_writes_report(tmp_path, monkeypatch):
 
 def test_phases_turned_off_in_config_log_why_they_are_skipped(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr("sys.stdin", None)
-    a = _agent(tmp_path)
+    a = _probe(tmp_path)
     a.logger.addHandler(caplog.handler)  # The audit logger does not propagate.
     try:
         a.run()
@@ -52,20 +52,20 @@ def test_phases_turned_off_in_config_log_why_they_are_skipped(tmp_path, monkeypa
 
 
 def test_preflight_blocks_outside_time_window(tmp_path):
-    a = _agent(tmp_path, time_windows=["2026-11-01T00:00Z/2026-11-03T00:00Z"])
+    a = _probe(tmp_path, time_windows=["2026-11-01T00:00Z/2026-11-03T00:00Z"])
     problems, _ = a.preflight(now=datetime(2026, 12, 1, tzinfo=timezone.utc))
     assert any("time window" in p for p in problems)
 
 
 def test_run_aborts_outside_time_window_but_writes_report(tmp_path):
-    a = _agent(tmp_path, time_windows=["2026-11-01T00:00Z/2026-11-03T00:00Z"])
+    a = _probe(tmp_path, time_windows=["2026-11-01T00:00Z/2026-11-03T00:00Z"])
     with pytest.raises(ScopeError):
         a.run(now=datetime(2026, 12, 1, tzinfo=timezone.utc))
     assert report_file(tmp_path / "evidence").exists()
 
 
 def test_report_written_when_a_phase_hits_scope_error(tmp_path):
-    a = _agent(tmp_path)
+    a = _probe(tmp_path)
 
     def boom(targets):
         a.evidence.record(Finding("discovery", "10.0.5.9", "found before abort"))
@@ -80,27 +80,27 @@ def test_report_written_when_a_phase_hits_scope_error(tmp_path):
 
 def test_preflight_blocks_without_content_scanning(tmp_path, monkeypatch):
     monkeypatch.setattr(evidence_mod, "_DETECTORS_AVAILABLE", False)
-    monkeypatch.setattr(agent_mod, "detectors_available", lambda: False)
+    monkeypatch.setattr(cli_mod, "detectors_available", lambda: False)
     cfg = make_config(tmp_path)
     cfg.reporting["allow_unscanned_report"] = False
-    problems, _ = Agent(cfg, resolver=fake_resolver()).preflight()
+    problems, _ = Probe(cfg, resolver=fake_resolver()).preflight()
     assert any("Content scanning is unavailable" in p for p in problems)
 
     cfg.reporting["allow_unscanned_report"] = True
-    problems, warnings = Agent(cfg, resolver=fake_resolver()).preflight()
+    problems, warnings = Probe(cfg, resolver=fake_resolver()).preflight()
     assert problems == [] and any("Content scanning" in w for w in warnings)
 
 
 def test_preflight_blocks_domain_resolving_to_excluded_ip(tmp_path):
     cfg = make_config(tmp_path, excluded=["10.0.5.1"])
-    a = Agent(cfg, resolver=fake_resolver({"staging.example.com": ["10.0.5.1"]}))
+    a = Probe(cfg, resolver=fake_resolver({"staging.example.com": ["10.0.5.1"]}))
     problems, _ = a.preflight()
     assert any("excluded" in p for p in problems)
 
 
 def test_audit_log_follows_evidence_dir(tmp_path):
-    _agent(tmp_path / "one")
-    second = _agent(tmp_path / "two")
+    _probe(tmp_path / "one")
+    second = _probe(tmp_path / "two")
     second.logger.info("hello from two")
     assert "hello from two" in (tmp_path / "two" / "evidence" / "audit.log").read_text()
     assert "hello from two" not in (tmp_path / "one" / "evidence" / "audit.log").read_text()
@@ -108,7 +108,7 @@ def test_audit_log_follows_evidence_dir(tmp_path):
 
 def test_audit_log_is_redacted(tmp_path):
     pytest.importorskip("zero_harm_ai_detectors")
-    a = _agent(tmp_path)
+    a = _probe(tmp_path)
     a.logger.info("contact %s", "john@example.com")
     assert "john@example.com" not in (tmp_path / "evidence" / "audit.log").read_text()
 
@@ -142,7 +142,7 @@ def test_cli_preflight_failure(tmp_path, capsys):
 
 def test_cli_dry_run(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(
-        agent_mod.ScopeGuard, "resolution_problems", lambda self, resolver: ([], [])
+        cli_mod.ScopeGuard, "resolution_problems", lambda self, resolver: ([], [])
     )
     path = tmp_path / "e.yaml"
     path.write_text(VALID_YAML % (tmp_path / "ev"))
@@ -157,8 +157,8 @@ def _fake_run(self, now=None):
 
 
 def test_cli_prints_report_and_audit_log_paths(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(agent_mod.Agent, "run", _fake_run)
-    monkeypatch.setattr(agent_mod.Agent, "preflight", lambda self, strict=False: ([], []))
+    monkeypatch.setattr(cli_mod.Probe, "run", _fake_run)
+    monkeypatch.setattr(cli_mod.Probe, "preflight", lambda self, strict=False: ([], []))
     path = tmp_path / "e.yaml"
     path.write_text(VALID_YAML % (tmp_path / "ev"))
     assert main(["--config", str(path)]) == 0
@@ -169,8 +169,8 @@ def test_cli_prints_report_and_audit_log_paths(tmp_path, capsys, monkeypatch):
 
 
 def test_cli_evidence_dir_overrides_config(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(agent_mod.Agent, "run", _fake_run)
-    monkeypatch.setattr(agent_mod.Agent, "preflight", lambda self, strict=False: ([], []))
+    monkeypatch.setattr(cli_mod.Probe, "run", _fake_run)
+    monkeypatch.setattr(cli_mod.Probe, "preflight", lambda self, strict=False: ([], []))
     path = tmp_path / "e.yaml"
     path.write_text(VALID_YAML % (tmp_path / "from-config"))
     other = tmp_path / "from-cli"

@@ -7,7 +7,7 @@ engagement permits ``active_scanning`` or a human approves. An endpoint marked
 ``can_take_actions`` (an agent with tools) always needs a human, since a
 successful injection can make it act.
 
-garak is not pointed at the endpoint directly. It talks to a relay the agent
+garak is not pointed at the endpoint directly. It talks to a relay zhai-probe
 runs on 127.0.0.1, and the relay forwards to the endpoint:
 
 - **Pinned address.** The relay connects to the address ``ScopeGuard.pin``

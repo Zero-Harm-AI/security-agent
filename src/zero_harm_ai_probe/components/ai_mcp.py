@@ -4,7 +4,7 @@ How it works
 ------------
 1. The server's host passes ``ScopeGuard.require`` and is pinned
    (``ScopeGuard.pin``), like every other phase.
-2. The agent itself connects to the pinned address and asks only for metadata:
+2. zhai-probe itself connects to the pinned address and asks only for metadata:
    ``initialize``, ``tools/list``, ``prompts/list`` and ``resources/list``.
    The client refuses any other JSON-RPC method, so it can never call a tool.
    Both MCP HTTP transports are supported: streamable HTTP (one POST per

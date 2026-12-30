@@ -95,7 +95,7 @@ class ScopeGuard:
     def excluded_domain_covering(self, name: str) -> str | None:
         """The excluded domain that is ``name`` or a parent of it, or None.
 
-        Used for names the agent did not get from the config (subdomain
+        Used for names zhai-probe did not get from the config (subdomain
         suggestions): a name under an excluded domain is not even suggested.
         """
         name = normalize_domain(name)
@@ -188,11 +188,11 @@ class ScopeGuard:
         - Other public (globally routable) addresses are allowed: the domain
           itself is authorized and may sit behind a CDN or cloud load balancer
           outside the configured ranges. Preflight warns about these.
-        - Everything else is refused: loopback (the agent's own machine),
+        - Everything else is refused: loopback (zhai-probe's own machine),
           link-local (169.254.169.254, cloud metadata), private networks
           (10/8, 172.16/12, 192.168/16, fc00::/7), CGNAT, unspecified,
           multicast, and reserved addresses. A domain has no business pointing
-          the agent at internal infrastructure the IP scope does not cover.
+          zhai-probe at internal infrastructure the IP scope does not cover.
         """
         try:
             addr = ipaddress.ip_address(raw)
@@ -217,11 +217,11 @@ class ScopeGuard:
         A domain's owner controls its DNS answers, and can change them between
         two lookups. A rebinding DNS server answers with a short TTL: first a
         harmless, in-scope address, then an internal one such as 127.0.0.1,
-        169.254.169.254 (cloud metadata), or 10.x. If the agent checks one
+        169.254.169.254 (cloud metadata), or 10.x. If zhai-probe checks one
         lookup and then hands nmap the *name*, nmap does its own lookup and can
         get the second answer. The check passed, but the packets go somewhere
         it never approved: the classic time-of-check/time-of-use gap, and an
-        SSRF into the network the agent runs in.
+        SSRF into the network zhai-probe runs in.
 
         The fix is to resolve once, check every address that lookup returned,
         and give the tool those literal IPs, never the name. Nothing resolves

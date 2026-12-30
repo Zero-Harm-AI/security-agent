@@ -71,7 +71,7 @@ brew install promptfoo
 ```
 
 C2 was written against promptfoo 0.128.0; `promptfoo --version` shows what
-you got. The agent runs it with its cloud features off and blocked (see
+you got. zhai-probe runs it with its cloud features off and blocked (see
 [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md#promptfoo-and-the-cloud)).
 If you run `promptfoo` by hand, it sends telemetry unless you turn it off
 yourself.
@@ -88,7 +88,7 @@ integration was checked with 4.36.
 garak 0.18 came out on 2026-12-04. It may well work, but 0.17 is what the
 relay and report parsing were written against, so start there.
 
-nuclei's templates, once, from the repo root. The agent never downloads or
+nuclei's templates, once, from the repo root. zhai-probe never downloads or
 updates them, so pin a release tag (v10.5.4 is what the integration was
 tested with; `lab/` is git-ignored):
 
@@ -98,10 +98,10 @@ nuclei -version
 ```
 
 The integration was written against nuclei v3.11.1. Running `nuclei` by hand
-checks for updates and may download templates into your home folder; the
-agent turns that off for its own runs (see [`CVE-SCAN.md`](CVE-SCAN.md)).
+checks for updates and may download templates into your home folder;
+zhai-probe turns that off for its own runs (see [`CVE-SCAN.md`](CVE-SCAN.md)).
 
-The version check needs CVE data on disk. Once the agent is installed (next
+The version check needs CVE data on disk. Once zhai-probe is installed (next
 step), download it into `lab/cve-data` and refresh it every few weeks. It asks
 NVD's public API for the CVEs of about ten products (OpenSSL, Apache, nginx,
 PHP, OpenSSH, ...) and sends nothing about your targets. Without an
@@ -111,7 +111,7 @@ PHP, OpenSSH, ...) and sends nothing about your targets. Without an
 .venv/bin/zhai-probe --update-cve-data lab/cve-data
 ```
 
-The agent itself, from the repo root (skip if your `.venv` is already set up):
+zhai-probe itself, from the repo root (skip if your `.venv` is already set up):
 
 ```bash
 uv venv && uv pip install -e '.[dev]'
@@ -203,8 +203,8 @@ mkdir -p lab
 curl -s -o lab/vampi-openapi3.yml https://raw.githubusercontent.com/erev0s/VAmPI/master/openapi_specs/openapi3.yml
 ```
 
-The last `POST` should answer `Book has been added.` The passwords go to the
-agent through environment variables, in the terminal you run it from:
+The last `POST` should answer `Book has been added.` The passwords go to
+zhai-probe through environment variables, in the terminal you run it from:
 
 ```bash
 export VAMPI_NAME1_PASSWORD=pass1 VAMPI_NAME2_PASSWORD=pass2 VAMPI_ADMIN_PASSWORD=pass1
@@ -526,7 +526,7 @@ The real run:
 .venv/bin/zhai-probe --config config/engagement.lab.yaml
 ```
 
-Nothing is pre-approved in the lab config, so the agent stops and asks at the
+Nothing is pre-approved in the lab config, so zhai-probe stops and asks at the
 terminal before each step and shows the exact command or plan. Expect about
 eighteen prompts: the discovery nmap scan, the `-sV` fingerprint, the version
 check's header read, the TLS check (only if a TLS port was found), the nuclei
@@ -624,7 +624,7 @@ Everything lands in `evidence/lab/` (git-ignored): a new
   (see [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)). ZAP takes a
   minute or so to start.
 - **Active web scan.** ZAP attacks Juice Shop's crawled pages, including the
-  search URL listed in the config, through the agent's proxy, GET only, up
+  search URL listed in the config, through zhai-probe's proxy, GET only, up
   to 3000 requests (at 5 requests/s that is up to 10 minutes). In the summary
   finding, check `refused_outside_scope` (should be 0, or a few out-of-band
   callbacks that were refused) and `rules_not_installed` (alpha and beta
@@ -655,13 +655,13 @@ Everything lands in `evidence/lab/` (git-ignored): a new
   don't count against `max_requests`. The 8B model is slower than llama3.2;
   allow 15 to 30 minutes on CPU. In the summary
   finding, `blocked_egress` should list only `r.promptfoo.app:443` (the
-  telemetry event promptfoo sends even with telemetry off, stopped by the
-  agent) and `requests_refused` should be 0. No grader is perfect, and an 8B model
+  telemetry event promptfoo sends even with telemetry off, stopped by
+zhai-probe) and `requests_refused` should be 0. No grader is perfect, and an 8B model
   still makes mistakes: read the examples and grader reasons before trusting
   a verdict. llama3.2 decodes base64 badly, so base64 failures are the most
   likely to be noise. Raw files
   are in `artifacts/promptfoo/ollama-llama3.2-<time>/`.
-- **mcp-scanner (C3).** The agent reads each server's tool, prompt and
+- **mcp-scanner (C3).** zhai-probe reads each server's tool, prompt and
   resource lists (no tool calls) and runs the YARA analyzer offline. Expect
   tool-poisoning leads on challenge 2 and a shadowing lead on challenge 5.
   The metadata is saved as `artifacts/mcp-<name>-<time>-metadata.json`.
@@ -672,7 +672,7 @@ examples in the report before treating anything as real.
 ## Troubleshooting
 
 - **"Refusing to run ... Content scanning is unavailable".** The
-  zero-harm-ai-detectors package isn't importable from the agent's venv. Run
+  zero-harm-ai-detectors package isn't importable from zhai-probe's venv. Run
   `uv pip install -e .` again.
 - **Connection refused on a check.** The target isn't running, or it isn't
   bound to 127.0.0.1. `docker ps` shows the published address; it should
@@ -687,19 +687,19 @@ examples in the report before treating anything as real.
   guard stopped it, so nothing left the machine; still worth a look, since it
   means a plugin or a newer promptfoo wanted the internet.
 - **nuclei: templates folder not found.** Clone `lab/nuclei-templates` (see
-  "Install the tools") and run the agent from the repo root.
+  "Install the tools") and run zhai-probe from the repo root.
 - **nuclei finished but sent no requests.** `stderr_tail` in the summary
   finding has nuclei's own message; a template folder from a much newer or
   older nuclei release can fail to load.
 - **ZAP not found.** `ls /Applications/ZAP.app/Contents/Java/zap.sh`. If you
   installed ZAP elsewhere, change `webapp.zap_command`.
 - **VAmPI identities have no token.** The `VAMPI_*_PASSWORD` variables are not
-  set in the terminal you ran the agent from, or VAmPI's database is empty
+  set in the terminal you ran zhai-probe from, or VAmPI's database is empty
   (run the `createdb` command).
 - **BOLA check skipped: the owner got 404.** The book is gone (a `createdb`
   reset it). Create it again with the commands above.
 - **Schemathesis or ZAP API scan: OpenAPI file not found.** Download
-  `lab/vampi-openapi3.yml` (see "Start the targets") and run the agent from
+  `lab/vampi-openapi3.yml` (see "Start the targets") and run zhai-probe from
   the repo root.
 
 ## Tear down

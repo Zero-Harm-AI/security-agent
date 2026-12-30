@@ -17,8 +17,8 @@ from html.parser import HTMLParser
 import pytest
 
 from tests._helpers import report_file
-from zero_harm_ai_probe import agent as agent_mod
-from zero_harm_ai_probe.agent import main
+from zero_harm_ai_probe import cli as cli_mod
+from zero_harm_ai_probe.cli import main
 from zero_harm_ai_probe.components.base import Finding
 from zero_harm_ai_probe.evidence import EvidenceStore
 from zero_harm_ai_probe.html_report import (
@@ -302,8 +302,8 @@ def _fake_run(self, now=None):
 
 
 def test_cli_html_writes_the_page_after_a_run(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(agent_mod.Agent, "run", _fake_run)
-    monkeypatch.setattr(agent_mod.Agent, "preflight", lambda self, strict=False: ([], []))
+    monkeypatch.setattr(cli_mod.Probe, "run", _fake_run)
+    monkeypatch.setattr(cli_mod.Probe, "preflight", lambda self, strict=False: ([], []))
     path = tmp_path / "e.yaml"
     path.write_text(VALID_YAML % (tmp_path / "ev"))
     assert main(["--config", str(path), "--html"]) == 0
@@ -317,13 +317,13 @@ def test_cli_html_writes_the_page_after_a_run(tmp_path, capsys, monkeypatch):
 
 
 def test_cli_html_failure_keeps_the_exit_code(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(agent_mod.Agent, "run", _fake_run)
-    monkeypatch.setattr(agent_mod.Agent, "preflight", lambda self, strict=False: ([], []))
+    monkeypatch.setattr(cli_mod.Probe, "run", _fake_run)
+    monkeypatch.setattr(cli_mod.Probe, "preflight", lambda self, strict=False: ([], []))
 
     def fail(_report):
         raise OSError("disk full")
 
-    monkeypatch.setattr(agent_mod, "write_html_report", fail)
+    monkeypatch.setattr(cli_mod, "write_html_report", fail)
     path = tmp_path / "e.yaml"
     path.write_text(VALID_YAML % (tmp_path / "ev"))
     assert main(["--config", str(path), "--html"]) == 0

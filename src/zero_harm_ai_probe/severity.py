@@ -8,7 +8,7 @@ certificate).
 
 Where it comes from:
 
-- The agent's own checks (API access checks, TLS, MCP
+- zhai-probe's own checks (API access checks, TLS, MCP
   metadata, garak, Schemathesis, CMS logins, open ports) set
   ``Finding.severity`` themselves. Each rating and its reason is listed in
   docs/SEVERITY.md.
@@ -31,7 +31,7 @@ from typing import Any
 
 #: From worst to least.
 SEVERITIES = ("critical", "high", "medium", "low", "info")
-#: ``severity_source`` of the agent's own ratings.
+#: ``severity_source`` of zhai-probe's own ratings.
 AGENT = "zhai-probe"
 
 _ALIASES = {"informational": "info", "information": "info", "moderate": "medium"}

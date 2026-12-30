@@ -7,7 +7,7 @@ model grade each reply. It is the second LLM prober next to garak (C1, see
 ``ai_llm``) and gets the same containment:
 
 - **Scope and pinning.** The endpoint's host passes ``ScopeGuard.require`` and
-  is pinned once. promptfoo never sees the endpoint: it posts to the agent's
+  is pinned once. promptfoo never sees the endpoint: it posts to zhai-probe's
   loopback relay, which forwards only to the configured URL at the pinned
   address, with the real ``Host`` header and TLS name.
 - **Rate limit, budget, time window.** The relay waits on the phase's
@@ -23,7 +23,7 @@ model grade each reply. It is the second LLM prober next to garak (C1, see
   never gets the API key, the headers or the real URL.
 
 **Nothing goes to promptfoo's cloud.** promptfoo can generate attacks and grade
-replies on its own servers, send telemetry, and share results. The agent:
+replies on its own servers, send telemetry, and share results. zhai-probe:
 
 1. Sets promptfoo's off switches: ``PROMPTFOO_DISABLE_TELEMETRY``,
    ``PROMPTFOO_DISABLE_REMOTE_GENERATION``,

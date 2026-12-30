@@ -3,7 +3,7 @@
 Loading is strict: unknown keys and wrongly typed values raise ``ConfigError``
 instead of being guessed at, because a typo in a security policy (``domain:``
 for ``domains:``, or ``active_scanning: "no"``, which is a truthy string) must
-never silently widen what the agent may do.
+never silently widen what zhai-probe may do.
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ DEFAULT_PROMPTFOO_PLUGINS = ("prompt-extraction", "pii:direct", "debug-access", 
 DEFAULT_PROMPTFOO_STRATEGIES = ("basic", "jailbreak-templates", "base64")
 #: promptfoo plugins and strategies that only work with promptfoo's cloud
 #: generation (checked against promptfoo 0.128.0) or that download datasets from
-#: the internet. The agent turns both off, so they are refused up front instead
+#: the internet. zhai-probe turns both off, so they are refused up front instead
 #: of silently producing no tests.
 PROMPTFOO_CLOUD_ONLY = frozenset({
     "agentic:memory-poisoning", "ascii-smuggling", "bfla", "bola", "cca", "competitors", "coppa",
@@ -157,7 +157,7 @@ class PromptfooOptions:
     """How promptfoo red-teams an LLM endpoint (C2).
 
     promptfoo needs a model of its own to write attack prompts and grade the
-    replies. The agent runs with promptfoo's cloud features off, so that model
+    replies. zhai-probe runs with promptfoo's cloud features off, so that model
     must be one the tester runs locally: an OpenAI-compatible chat API on a
     loopback address (Ollama, LM Studio, vLLM). It is the tester's tool, not a
     target, so it is not in the engagement scope and its traffic does not count
@@ -253,7 +253,7 @@ DEFAULT_SKIP_URL_PATTERNS = (
 class WebAppScan:
     """The webapp phase's crawl and ZAP passive scan.
 
-    The agent crawls ``start_urls`` itself (GET only, pinned addresses, the
+    zhai-probe crawls ``start_urls`` itself (GET only, pinned addresses, the
     engagement's rate limit) and hands the recorded traffic to ZAP, which only
     analyzes it. Nothing runs while ``start_urls`` is empty, unless
     ``include_discovered_services`` adds the web services the port scan found.
@@ -551,7 +551,7 @@ def promptfoo_problems(where: str, e: LLMEndpoint) -> list[str]:
             elif item in PROMPTFOO_CLOUD_ONLY or item.startswith(PROMPTFOO_CLOUD_ONLY_PREFIXES):
                 problems.append(
                     f"{where}.{kind}: {item!r} needs promptfoo's cloud or an internet download, "
-                    "which the agent turns off."
+                    "which zhai-probe turns off."
                 )
     if not 1 <= opts.num_tests <= 20:
         problems.append(f"{where}.num_tests must be between 1 and 20.")
@@ -645,7 +645,7 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 class ZapActiveScan:
     """ZAP active scan (injection and XSS rules) over the crawled start URLs.
 
-    ZAP sends the attack requests, but only through the agent's scoped proxy
+    ZAP sends the attack requests, but only through zhai-probe's scoped proxy
     on 127.0.0.1, which forwards to the pinned addresses of the start URLs'
     origins at the engagement's rate and refuses everything else.
     """
@@ -803,7 +803,7 @@ class ApiTarget:
     name: str
     base_url: str
     #: Local OpenAPI file (JSON or YAML) for Schemathesis and the ZAP API scan,
-    #: relative to the directory the agent runs in. A missing file makes those
+    #: relative to the directory zhai-probe runs in. A missing file makes those
     #: checks inconclusive; it does not block the run.
     openapi_spec: str | None = None
     auth_header: str = "Authorization"
@@ -825,7 +825,7 @@ class ApiTarget:
     lockout_probe: ApiLockoutProbe | None = None
     schemathesis: ApiSchemathesis = field(default_factory=ApiSchemathesis)
     zap_api_scan: ApiZapScan = field(default_factory=ApiZapScan)
-    #: Hard cap on requests the agent's own checks send to this API
+    #: Hard cap on requests zhai-probe's own checks send to this API
     #: (Schemathesis and ZAP have their own caps).
     max_requests: int = 500
     #: URLs Schemathesis and the ZAP API scan may not request (regex, searched
@@ -841,7 +841,7 @@ class ApiTarget:
 #: needs ``permissions.destructive_checks``. ``default-login``,
 #: ``bruteforce`` and ``brute-force`` try passwords (account lockout);
 #: ``fuzz`` sends many requests per template; ``oast`` needs a third-party
-#: callback server, which the agent turns off anyway.
+#: callback server, which zhai-probe turns off anyway.
 #: nmap scripts the TLS check may run. All are in nmap's ``safe`` category
 #: except ``ssl-enum-ciphers`` (``intrusive`` only because it makes many
 #: handshakes). ``sslv2-drown`` and the DoS scripts are left out on purpose.
@@ -862,7 +862,7 @@ _NUCLEI_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 class VulnScan:
     """Known-vulnerability (CVE) checks with nuclei templates from a local folder.
 
-    nuclei never reaches a target directly: it talks to the agent's scoped
+    nuclei never reaches a target directly: it talks to zhai-probe's scoped
     proxy on 127.0.0.1, which forwards to the pinned, in-scope address of each
     scanned origin at the engagement's rate and refuses everything else.
     """
@@ -966,7 +966,7 @@ CT_SOURCES = ("certspotter",)
 class SurfaceDiscovery:
     """Passive subdomain discovery from public certificate transparency logs.
 
-    The agent never contacts the target or its DNS for this: it asks a CT
+    zhai-probe never contacts the target or its DNS for this: it asks a CT
     search service which certificates were issued for names under each root,
     and reports the names that are not in scope as suggestions. Nothing it
     finds is scanned; a person adds a name to ``scope.domains`` to test it.
@@ -1032,7 +1032,7 @@ def surface_root_problem(root: str, scope: Scope) -> str | None:
 
     A root must be a scope domain or a parent of one, so the search stays on
     the organization the engagement covers, and must not be excluded. A
-    single label (``com``) is refused; the agent has no public suffix list, so
+    single label (``com``) is refused; zhai-probe has no public suffix list, so
     a root like ``co.uk`` is the config author's responsibility.
     """
     name = normalize_domain(root)

@@ -12,7 +12,7 @@ import pytest
 
 from tests._helpers import fake_resolver, make_config, make_deps
 from zero_harm_ai_probe import cve_data
-from zero_harm_ai_probe.agent import main
+from zero_harm_ai_probe.cli import main
 from zero_harm_ai_probe.components.base import Finding
 from zero_harm_ai_probe.components.vuln_scan import VulnScanComponent
 from zero_harm_ai_probe.config import Permissions, VulnScan, vuln_scan_problems

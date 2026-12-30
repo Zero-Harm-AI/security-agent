@@ -136,7 +136,7 @@ class DiscoveryComponent(Component):
         """True if a host reported in scan output belongs to the scanned target.
 
         Scan output is target content (rule 4 of the plan-then-execute design in
-        docs/AGENT-ARCHITECTURE.md): an address it names is only a candidate.
+        docs/HOW-IT-WORKS.md): an address it names is only a candidate.
 
         - IP or CIDR target: the address must fall inside the target and pass
           the ScopeGuard.

@@ -8,7 +8,7 @@ the names under each configured root that the engagement does not cover yet.
 
 It is passive and suggest-only:
 
-- The agent never contacts the target, its web servers or its DNS here. The
+- zhai-probe never contacts the target, its web servers or its DNS here. The
   only outbound requests go to the CT services the engagement lists in
   ``surface_discovery.sources``, at fixed https URLs, and the only thing sent
   is each root name (plus an optional API key in a header).

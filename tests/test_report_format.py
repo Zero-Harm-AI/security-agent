@@ -1,6 +1,6 @@
 """Timestamped reports, and the report fields other tools compare runs on.
 
-The agent does not compare runs itself (no baseline, no new/fixed status, no
+zhai-probe does not compare runs itself (no baseline, no new/fixed status, no
 exit code for new findings): each report carries what a tool needs to do it.
 """
 
@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from zero_harm_ai_probe.agent import main
+from zero_harm_ai_probe.cli import main
 from zero_harm_ai_probe.components.base import Finding
 from zero_harm_ai_probe.evidence import EvidenceStore
 from zero_harm_ai_probe.report_format import (

@@ -27,7 +27,7 @@ reporting phase. Redaction has two layers:
    the target sent (matched URLs, extracted values, banners, tool stderr, user
    names) is still scanned.
 
-If the detector library cannot be imported, layer 2 is unavailable. The agent's
+If the detector library cannot be imported, layer 2 is unavailable. zhai-probe's
 preflight refuses to run in that state unless the engagement sets
 ``reporting.allow_unscanned_report: true``, and the report records
 ``"content_scanning": false``.
@@ -38,7 +38,7 @@ findings by confidence and also indexes them by AI risk taxonomy ID
 (``Finding.taxonomy``; see ``zero_harm_ai_probe.taxonomy``). Each finding carries a
 stable ``fingerprint`` and the report lists the checks that stopped early or
 did not run (``incomplete_checks``), so other tools can compare runs: see
-``zero_harm_ai_probe.report_format``. The agent itself does not compare runs. It
+``zero_harm_ai_probe.report_format``. zhai-probe itself does not compare runs. It
 also lists the high-impact
 steps the engagement pre-approved (``unattended_approvals``) and every time
 one was used without a human prompt.
@@ -267,7 +267,7 @@ class EvidenceStore:
         for r in records:
             r["fingerprint"] = fingerprint(r)
             r["severity"], r["severity_source"] = rate(r)
-        # The title patterns are written by the agent, not taken from the target,
+        # The title patterns are written by zhai-probe, not taken from the target,
         # and must stay as they are to match; reasons and targets are redacted
         # like the findings they describe.
         incomplete = [{**self._redact_value(e), "titles": e["titles"]} for e in self._incomplete]

@@ -1,7 +1,7 @@
 """DNS rebinding between the scope check and the scan.
 
 A domain's owner controls its DNS. A rebinding server answers each lookup
-differently (zero TTL): an in-scope address when the agent checks, then
+differently (zero TTL): an in-scope address when zhai-probe checks, then
 127.0.0.1, 169.254.169.254, or a 10.x host when the scanner looks the name up
 again. These tests use a resolver that changes its answer on every call and
 assert that nmap only ever receives addresses that were checked, never the
@@ -16,7 +16,7 @@ import subprocess
 import pytest
 
 from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps, report_file, sequence_resolver
-from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.cli import Probe
 from zero_harm_ai_probe.components import discovery, infrastructure
 from zero_harm_ai_probe.components.base import Finding
 from zero_harm_ai_probe.components.discovery import DiscoveryComponent
@@ -247,10 +247,10 @@ def test_rebinding_after_preflight_never_reaches_nmap(tmp_path, monkeypatch, nma
     127.0.0.1, and the report keeps the domain name."""
     monkeypatch.setattr("sys.stdin", None)
     resolver = sequence_resolver([STAGING_IP], [STAGING_IP], ["127.0.0.1"])
-    agent = Agent(_cfg(tmp_path), resolver=resolver)
-    problems, _warnings = agent.preflight()
+    probe = Probe(_cfg(tmp_path), resolver=resolver)
+    problems, _warnings = probe.preflight()
     assert problems == []
-    agent.run()
+    probe.run()
 
     _assert_only_checked_addresses(nmap, {STAGING_IP})
     assert resolver.calls == [DOMAIN, DOMAIN, DOMAIN]  # preflight, discovery, infrastructure

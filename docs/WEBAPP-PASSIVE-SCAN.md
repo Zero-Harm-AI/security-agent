@@ -14,11 +14,11 @@ phase is skipped as before.
 The optional active scan that follows it (ZAP's injection and XSS rules) is
 described in [`WEBAPP-ACTIVE-SCAN.md`](WEBAPP-ACTIVE-SCAN.md).
 
-## How it works: the agent crawls, ZAP only analyzes
+## How it works: zhai-probe crawls, ZAP only analyzes
 
 ZAP never sends a request to the target. The work is split:
 
-1. **Crawl (the agent).** `components/web_crawl.py` fetches the start URLs and
+1. **Crawl (zhai-probe).** `components/web_crawl.py` fetches the start URLs and
    the in-scope links it finds, breadth first, and records every response in a
    HAR file in the evidence directory.
 2. **Analyze (ZAP).** `components/zap_passive.py` starts a ZAP daemon for the
@@ -31,7 +31,7 @@ ZAP has a good spider, and it was the first option considered. It is not used
 because whoever crawls is whoever sends the requests, and every guardrail in
 this project sits in the code that sends requests. If ZAP's spider crawled:
 
-- **Scope.** ZAP would decide which links to follow. The agent's
+- **Scope.** ZAP would decide which links to follow. zhai-probe's
   `ScopeGuard.is_in_scope` check on every URL (links, redirects, robots.txt
   and sitemap entries) would not run, and out-of-scope links could not be
   dropped and reported before they were requested.
@@ -47,19 +47,19 @@ this project sits in the code that sends requests. If ZAP's spider crawled:
 - **Evidence and audit.** The audit log and the HAR evidence would only show
   what ZAP chose to report, not every request as it was sent.
 
-Putting ZAP behind a loopback forward proxy run by the agent was the
+Putting ZAP behind a loopback forward proxy run by zhai-probe was the
 alternative. It can keep ZAP on the pinned addresses, but for HTTPS the proxy
 only sees an encrypted `CONNECT` tunnel, so per-request rate limiting and URL
 checks would again rest on ZAP's settings.
 
-So the agent crawls, and ZAP only analyzes an imported HAR file. The refusing
+So zhai-probe crawls, and ZAP only analyzes an imported HAR file. The refusing
 sink on ZAP's upstream proxy shows that ZAP sent nothing: any attempt is
 recorded as a finding. The cost is a simpler crawler: it reads HTML links,
 robots.txt and sitemaps, but does not run JavaScript.
 
 A possible future opt-in for JavaScript-heavy sites is ZAP's AJAX spider. It
 would need its own approval, and all its traffic would have to go through a
-proxy the agent controls, that terminates TLS so it can check each request.
+proxy zhai-probe controls, that terminates TLS so it can check each request.
 
 ## Guardrails
 

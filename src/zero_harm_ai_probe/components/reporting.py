@@ -6,7 +6,7 @@ directory, separating confirmed findings from leads and inconclusive results.
 The orchestrator runs it even when an earlier phase aborts the run.
 
 Each run writes a new ``report-<UTC time>.json``; earlier reports are kept.
-The agent does not compare runs: each finding's ``fingerprint`` and the
+zhai-probe does not compare runs: each finding's ``fingerprint`` and the
 report's ``incomplete_checks`` let other tools do it (see
 ``zero_harm_ai_probe.report_format``).
 """

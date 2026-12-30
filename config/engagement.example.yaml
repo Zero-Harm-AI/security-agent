@@ -1,6 +1,6 @@
 # Example engagement configuration.
 # Copy to config/engagement.yaml and fill in per authorized engagement.
-# The agent refuses to run against anything not listed here.
+# zhai-probe refuses to run against anything not listed here.
 
 engagement:
   name: "example-staging-assessment"
@@ -32,12 +32,12 @@ reporting:
   # unavailable. Set true only if key-name masking alone is acceptable.
   allow_unscanned_report: false
 
-# External tools that must be on PATH, or the agent refuses to run. Tools the
+# External tools that must be on PATH, or zhai-probe refuses to run. Tools the
 # phases need but that are not listed here only produce a startup warning, and
 # the phase records an inconclusive finding. --strict treats all as required.
 required_tools: []           # e.g. ["nmap"]
 
-# Passive web scan for the webapp phase: the agent crawls these start URLs
+# Passive web scan for the webapp phase: zhai-probe crawls these start URLs
 # (GET only, in-scope hosts, rate-limited) and OWASP ZAP analyzes the recorded
 # traffic offline. Each host must be in scope. See docs/WEBAPP-PASSIVE-SCAN.md.
 webapp:
@@ -48,8 +48,8 @@ webapp:
   max_requests: 300
   max_depth: 5
   zap_command: "zap.sh"      # macOS: /Applications/ZAP.app/Contents/Java/zap.sh
-  # ZAP active scan (injection and XSS rules) after the crawl, through the
-  # agent's scoped loopback proxy. Always needs a human at the terminal.
+  # ZAP active scan (injection and XSS rules) after the crawl, through
+  # zhai-probe's scoped loopback proxy. Always needs a human at the terminal.
   # See docs/WEBAPP-ACTIVE-SCAN.md.
   active_scan:
     enabled: false
@@ -99,8 +99,8 @@ surface_discovery:
 
 # Known vulnerabilities (CVEs): nuclei runs CVE templates from a local
 # templates folder against the web services found (start URLs, APIs, and the
-# http/https services the infrastructure phase identified), through the
-# agent's scoped loopback proxy. Needs a human at the terminal unless
+# http/https services the infrastructure phase identified), through
+# zhai-probe's scoped loopback proxy. Needs a human at the terminal unless
 # nuclei_cve_scan is in unattended_approvals. See docs/CVE-SCAN.md.
 vuln_scan:
   enabled: false

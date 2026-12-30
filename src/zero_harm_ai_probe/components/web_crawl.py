@@ -1,6 +1,6 @@
 """Crawl in-scope web pages over pinned addresses and record the traffic as HAR.
 
-This is the traffic half of the webapp phase's passive scan. The agent does
+This is the traffic half of the webapp phase's passive scan. zhai-probe does
 the crawling itself, not ZAP, so every guardrail is enforced in this code on
 every single request:
 

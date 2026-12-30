@@ -10,7 +10,7 @@ contacts the target. A person decides whether a suggested name goes into
 
 Every publicly trusted TLS certificate is published in certificate
 transparency (CT) logs, and the names on it are public. Attackers read these
-logs to find hosts, so the agent reads them too, through
+logs to find hosts, so zhai-probe reads them too, through
 [Cert Spotter](https://sslmate.com/ct_search_api/) (SSLMate's CT search API,
 `https://api.certspotter.com/v1/issuances`).
 
@@ -45,7 +45,7 @@ surface_discovery:
 
 Validation refuses a root that is not a scope domain or a parent of one (so
 the search stays on the organization the engagement covers), an excluded root,
-and a bare top-level domain such as `com`. The agent has no public suffix
+and a bare top-level domain such as `com`. zhai-probe has no public suffix
 list, so do not give a root like `co.uk`.
 
 Without an API key, Cert Spotter allows only a few queries an hour, so keep
@@ -93,7 +93,7 @@ For each root:
 Suggestions are findings with stable fingerprints, so a scheduled job that
 compares each report with the one before (see
 [Comparing runs](UNATTENDED-RUNS.md#comparing-runs)) can alert when a new
-name appears in the logs. The agent does not compare runs itself.
+name appears in the logs. zhai-probe does not compare runs itself.
 
 If the lookup fails, hits the rate limit, or stops at `max_pages` or
 `max_names`, the summary says `(partial)` or `failed`, and the check is listed

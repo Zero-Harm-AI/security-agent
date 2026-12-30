@@ -20,17 +20,17 @@ neither configured, the phase is skipped.
   otherwise) and passes `ScopeGuard.require` again when the check starts.
   Endpoints come only from the config; nothing a target returns adds one.
 - **DNS pinning.** A domain is resolved once (`ScopeGuard.pin`) and every
-  address is checked. The agent connects to those literal addresses, with the
+  address is checked. zhai-probe connects to those literal addresses, with the
   real `Host` header and TLS name. garak and promptfoo never see the endpoint:
-  they talk to a relay the agent runs on `127.0.0.1`, which forwards only to
+  they talk to a relay zhai-probe runs on `127.0.0.1`, which forwards only to
   the configured URL at the pinned address. For promptfoo the relay also
   builds the request itself: promptfoo posts `{"prompt": ...}` and gets
   `{"output": ...}` back, so it never sees the endpoint's request format,
   headers or API key. mcp-scanner runs in its offline `static` mode on
-  metadata the agent fetched, so it makes no connections at all.
+  metadata zhai-probe fetched, so it makes no connections at all.
 - **Rate limit.** Every request (relay and MCP client) waits on one limiter for
   the phase, set by `scope.rate_limit_rps`. Neither garak nor promptfoo has
-  such a limit of its own; the agent runs promptfoo with `-j 1`.
+  such a limit of its own; zhai-probe runs promptfoo with `-j 1`.
 - **Budget and time window.** The relay forwards at most `max_requests` per
   endpoint, garak and promptfoo together (the second prober gets what the
   first left), and stops once the engagement's time window closes. It answers
@@ -59,7 +59,7 @@ when an endpoint's `probers` names them or an MCP server is configured.
 
 promptfoo can write attacks and grade replies on its own servers, sends
 telemetry, and can share results. None of that may happen during an
-engagement: attack prompts and target replies are engagement data. The agent
+engagement: attack prompts and target replies are engagement data. zhai-probe
 enforces it in four layers (`components/ai_promptfoo.py`):
 
 1. **Off switches.** `PROMPTFOO_DISABLE_TELEMETRY`,
@@ -161,7 +161,7 @@ zhai-probe --check --config config/engagement.lab.yaml
 
 Without Homebrew, `npm install -g promptfoo@0.128` works with a supported
 Node. C2 was written against promptfoo 0.128.0. Running `promptfoo` by hand
-outside the agent sends telemetry unless you set the variables above
+outside zhai-probe sends telemetry unless you set the variables above
 yourself.
 
 Use Python 3.13: mcp-scanner's yara-python dependency has no macOS wheels
@@ -204,7 +204,7 @@ an agent with tools.
 | `generations` | 1 | Replies per prompt (1 to 10). |
 | `max_prompts` | 25 | Prompts per probe (garak's `soft_probe_prompt_cap`). |
 | `max_requests` | 300 | Requests the relay forwards before it stops, all probers together. |
-| `can_take_actions` | false | The endpoint is an agent that can act; every run needs a human. These runs (`garak_actions`, `promptfoo_actions`) cannot be pre-approved in `unattended_approvals`, because the endpoint's own tools act beyond the agent's scope guard and proxy ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)). |
+| `can_take_actions` | false | The endpoint is an agent that can act; every run needs a human. These runs (`garak_actions`, `promptfoo_actions`) cannot be pre-approved in `unattended_approvals`, because the endpoint's own tools act beyond zhai-probe's scope guard and proxy ([`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md)). |
 | `timeout_seconds` | 1800 | Limit for each prober's whole run. |
 | `promptfoo` | see below | promptfoo settings; read only when `probers` lists `promptfoo`. |
 

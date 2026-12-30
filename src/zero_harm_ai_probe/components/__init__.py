@@ -12,7 +12,7 @@ skipped.
 ``webapp`` runs the passive web scan (``web_crawl`` + ``zap_passive``) and the
 AI surface checks (``ai_llm``, ``ai_mcp``) when the engagement configures them
 and is otherwise skipped. There is no automation phase: scheduling and
-alerting are left to whoever deploys the agent (see docs/AGENT-ARCHITECTURE.md).
+alerting are left to whoever deploys zhai-probe (see docs/HOW-IT-WORKS.md).
 """
 
 from .discovery import DiscoveryComponent

@@ -1,7 +1,7 @@
 """Report file names and finding fingerprints.
 
-The agent does not compare runs. Each run writes its own report, and whoever
-deploys the agent compares reports with their own tools (see "Comparing
+zhai-probe does not compare runs. Each run writes its own report, and whoever
+deploys zhai-probe compares reports with their own tools (see "Comparing
 runs" in docs/UNATTENDED-RUNS.md). This module gives them what they need to
 do that reliably:
 

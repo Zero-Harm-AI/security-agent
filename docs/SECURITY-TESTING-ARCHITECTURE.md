@@ -6,7 +6,7 @@ This document describes an authorized offensive security testing workflow for sy
 
 The workflow is intended for controlled engagements, staging systems, and intentionally vulnerable labs. It is not an unattended scanning or exploitation service.
 
-For how the `zero-harm-ai-probe` agent that implements this workflow is structured — and how it compares to other AI-agent designs — see [`AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md).
+For how the `zero-harm-ai-probe` agent that implements this workflow is structured — and how it compares to other AI-agent designs — see [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md).
 
 ## Offensive Testing Workflow
 
@@ -58,7 +58,7 @@ Prefer a dedicated test environment and synthetic data. Avoid destructive payloa
 
 - Use **Python** for small, auditable checks and orchestration; keep secrets out of source code and logs.
 - Use **Jenkins** only when a repeatable CI pipeline is needed. Begin with non-invasive checks against test deployments; require review before active testing of shared or production targets.
-- In `zero-harm-ai-probe` this step is not a phase: whoever deploys the agent schedules it (cron, CI, Kubernetes) and wires up alerts. The agent supports that with exit codes, a timestamped report per run that other tools can compare, and pre-approved high-impact steps; see [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
+- In `zero-harm-ai-probe` this step is not a phase: whoever deploys zhai-probe schedules it (cron, CI, Kubernetes) and wires up alerts. zhai-probe supports that with exit codes, a timestamped report per run that other tools can compare, and pre-approved high-impact steps; see [`UNATTENDED-RUNS.md`](UNATTENDED-RUNS.md).
 - Use the **ELK Stack** to collect and search engagement logs when centralized analysis is useful.
 - **Fernet** is a Python encryption library, not an assessment tool. Use it only when application code needs authenticated symmetric encryption, and follow the library's key-management requirements.
 
@@ -72,7 +72,7 @@ For each finding, preserve the affected target and endpoint, time, test account/
 
 [Strix](https://github.com/usestrix/strix) is an open-source AI penetration-testing project under the Apache-2.0 license. Its repository describes web application, API, and code testing; reconnaissance and testing agents; browser automation; a Python exploit runtime; and proof-of-concept validation and reporting. The project lists Caido, Playwright, Nuclei, and other open-source components among its acknowledgements and capabilities. The self-hosted mode uses Docker and an LLM provider configured by the operator; a local runner does not by itself establish that prompts or code remain local, so the selected model provider's data-handling terms must be reviewed.
 
-**Fit:** Strix is the closest match for an AI-assisted web/API testing phase in this workflow. It should be evaluated in a lab first and then run only against explicitly scoped targets. Its advertised capabilities do not mean it replaces human review or the separate cloud, network, vulnerability-scanning, and evidence-management steps. The repository itself warns that the agent actively tests targets and requires authorization.
+**Fit:** Strix is the closest match for an AI-assisted web/API testing phase in this workflow. It should be evaluated in a lab first and then run only against explicitly scoped targets. Its advertised capabilities do not mean it replaces human review or the separate cloud, network, vulnerability-scanning, and evidence-management steps. The repository itself warns that zhai-probe actively tests targets and requires authorization.
 
 ### Fennec
 
@@ -98,7 +98,7 @@ Before adopting an agent:
 
 Targets increasingly expose AI features (chat endpoints, LLM APIs, MCP servers, model files), and an LLM-assisted agent can itself be manipulated by content it scans. The planned work for both, with the tools, taxonomies, and lab targets selected for it, is in [`AI-SECURITY-ROADMAP.md`](AI-SECURITY-ROADMAP.md). The same scope, approval, and evidence rules apply.
 
-Two of those checks are built: garak against in-scope LLM endpoints and MCP metadata scanning. Their design is in [section 5 of `AGENT-ARCHITECTURE.md`](AGENT-ARCHITECTURE.md#5-keeping-outside-tools-on-a-leash), and usage and lab setup are in [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md).
+Two of those checks are built: garak against in-scope LLM endpoints and MCP metadata scanning. Their design is in [section 5 of `HOW-IT-WORKS.md`](HOW-IT-WORKS.md#5-keeping-outside-tools-on-a-leash), and usage and lab setup are in [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md).
 
 ## Suggested Initial Stack
 

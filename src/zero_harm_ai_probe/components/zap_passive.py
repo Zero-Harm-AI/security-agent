@@ -1,4 +1,4 @@
-"""Passive web scan: the agent crawls, OWASP ZAP only analyzes.
+"""Passive web scan: zhai-probe crawls, OWASP ZAP only analyzes.
 
 ZAP never sends a request to the target. The split is:
 

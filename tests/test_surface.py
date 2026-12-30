@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 
-from zero_harm_ai_probe.agent import PHASES, Agent
+from zero_harm_ai_probe.cli import PHASES, Probe
 from zero_harm_ai_probe.components.base import PhaseSkipped
 from zero_harm_ai_probe.components.surface import (
     CERTSPOTTER_URL,
@@ -123,8 +123,8 @@ def test_config_file_section_loads_strictly(tmp_path):
 
 
 def test_preflight_names_what_the_third_party_sees(tmp_path):
-    agent = Agent(_config(tmp_path), resolver=fake_resolver({"staging.example.com": ["10.0.5.10"]}))
-    problems, warnings = agent.preflight()
+    probe = Probe(_config(tmp_path), resolver=fake_resolver({"staging.example.com": ["10.0.5.10"]}))
+    problems, warnings = probe.preflight()
     assert problems == []
     assert any("api.certspotter.com" in w and "example.com" in w for w in warnings)
 

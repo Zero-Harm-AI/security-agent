@@ -40,8 +40,8 @@ class Finding:
     #: tool comparing reports can skip it: its title changes with the counts
     #: and tells nothing about the target being fixed or newly vulnerable.
     summary: bool = False
-    #: The agent's own rating for this finding (``critical``, ``high``,
-    #: ``medium``, ``low``, ``info``), set by the agent's own checks; ``None``
+    #: zhai-probe's own rating for this finding (``critical``, ``high``,
+    #: ``medium``, ``low``, ``info``), set by zhai-probe's own checks; ``None``
     #: when the finding is not a problem (inconclusive results, summaries) or
     #: when the tool that found it rated it in its evidence. Each rating and
     #: its reason is in docs/SEVERITY.md. Not part of the fingerprint.

@@ -41,7 +41,7 @@ Issues = "https://github.com/Zero-Harm-AI/zero-harm-ai-probe/issues"
 Security = "https://github.com/Zero-Harm-AI/zero-harm-ai-probe/security/policy"
 
 [project.scripts]
-zhai-probe = "zero_harm_ai_probe.agent:main"
+zhai-probe = "zero_harm_ai_probe.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

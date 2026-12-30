@@ -1,7 +1,7 @@
 """Preflight check for the external tools the workflow phases shell out to.
 
 Each component declares the executables it needs in ``required_tools``. Before
-any phase runs, the agent looks each one up on ``PATH`` and reports a
+any phase runs, zhai-probe looks each one up on ``PATH`` and reports a
 found/missing table. By default a missing tool is only a warning: the phase
 still runs and records an ``inconclusive`` finding when it gets there, so a
 partial toolchain still produces a report. A tool becomes blocking when it is

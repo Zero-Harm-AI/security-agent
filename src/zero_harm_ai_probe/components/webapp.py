@@ -2,7 +2,7 @@
 
 The phase runs whatever the engagement configures, in this order:
 
-- Passive web scan (``webapp.start_urls``, see ``zap_passive``): the agent
+- Passive web scan (``webapp.start_urls``, see ``zap_passive``): zhai-probe
   crawls the in-scope start URLs itself (GET only, pinned addresses, the
   engagement's rate limit and request budget, out-of-scope links dropped) and
   OWASP ZAP runs its passive rules over the recorded traffic. ZAP sends
@@ -35,7 +35,7 @@ is skipped.
 
 AI endpoints, APIs and the active scan's targets are named explicitly in the
 engagement config, so nothing a target returns can add one. Discovered start
-URLs come from the agent's own port scan of the authorized scope, are checked
+URLs come from zhai-probe's own port scan of the authorized scope, are checked
 against the scope again, and only ever get the passive crawl. Each one's host must pass
 ``ScopeGuard.require`` (preflight checks this too) and is pinned before any
 traffic is sent; every request in the phase shares one rate limiter.

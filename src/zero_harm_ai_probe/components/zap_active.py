@@ -1,7 +1,7 @@
 """ZAP active scans: injection and XSS rules against the web app and against APIs.
 
 Unlike the passive scan, ZAP sends requests here: the attack payloads are
-the point. Every one of them still goes through the agent's guardrails:
+the point. Every one of them still goes through zhai-probe's guardrails:
 
 - **Scoped proxy.** ZAP's upstream proxy is a ``ScopedProxy`` on 127.0.0.1,
   confirmed before anything is imported. Each target origin is reached under

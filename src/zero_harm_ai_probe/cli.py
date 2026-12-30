@@ -1,4 +1,4 @@
-"""Agent entry point.
+"""Command-line entry point, and the Probe class that runs the phases.
 
 Loads an engagement config, enforces scope, and runs the workflow phases in
 order. A phase that is turned off, or has nothing to check, is logged with the
@@ -9,7 +9,7 @@ steps need a human unless the engagement pre-approves them by ID in
 evidence gathered before an abort is never lost.
 
 Scheduling unattended runs (cron, CI, Kubernetes), comparing runs and
-alerting are left to whoever deploys the agent. It supports them with one
+alerting are left to whoever deploys zhai-probe. It supports them with one
 command, exit codes, and a timestamped report per run
 (``report-<UTC time>.json``) whose findings carry stable fingerprints:
 
@@ -63,7 +63,7 @@ PHASES = (
 )
 
 
-class Agent:
+class Probe:
     def __init__(
         self,
         config: EngagementConfig,
@@ -181,7 +181,7 @@ class Agent:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Authorized security testing agent")
+    parser = argparse.ArgumentParser(description="Authorized security testing tool")
     parser.add_argument(
         "--config",
         default="config/engagement.yaml",
@@ -287,10 +287,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Invalid --evidence-dir: empty path", file=sys.stderr)
             return 1
         config.reporting["evidence_dir"] = args.evidence_dir
-    agent = Agent(config, auto_approve=args.auto_approve)
+    probe = Probe(config, auto_approve=args.auto_approve)
 
-    problems, warnings = agent.preflight(strict=args.strict)
-    print(format_tool_table(agent.tool_statuses))
+    problems, warnings = probe.preflight(strict=args.strict)
+    print(format_tool_table(probe.tool_statuses))
     for w in warnings:
         print(f"Warning: {w}", file=sys.stderr)
     if problems:
@@ -305,23 +305,23 @@ def main(argv: list[str] | None = None) -> int:
 
     exit_code = 0
     try:
-        agent.run()
+        probe.run()
     except ScopeError as exc:
         print(f"Aborting: {exc}", file=sys.stderr)
         exit_code = 1
     finally:
-        _print_report_location(agent, html=args.html)
+        _print_report_location(probe, html=args.html)
     return exit_code
 
 
-def _print_report_location(agent: Agent, *, html: bool = False) -> None:
+def _print_report_location(probe: Probe, *, html: bool = False) -> None:
     """Tell the operator where this run's report and audit log are.
 
     With ``html``, also write the HTML version of the report. If that fails
     the run's exit code is unchanged: the JSON report is the record, and
     ``--html-from`` can make the page later.
     """
-    report = agent.evidence.report_path
+    report = probe.evidence.report_path
     if report is None:
         print("No report was written for this run.", file=sys.stderr)
         return

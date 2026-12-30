@@ -1,4 +1,4 @@
-"""Finding severity: the agent's own ratings, tool ratings, and the report fields."""
+"""Finding severity: zhai-probe's own ratings, tool ratings, and the report fields."""
 
 from __future__ import annotations
 

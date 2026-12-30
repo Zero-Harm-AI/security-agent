@@ -7,8 +7,8 @@ import logging
 import pytest
 
 from tests._helpers import fake_resolver, make_config, no_human, report_file
-from zero_harm_ai_probe.agent import Agent
 from zero_harm_ai_probe.approval import HUMAN_ONLY_STEPS, UNATTENDED_STEPS, ActionRequest, ApprovalGate
+from zero_harm_ai_probe.cli import Probe
 from zero_harm_ai_probe.config import ConfigError, EngagementConfig
 
 
@@ -155,8 +155,8 @@ def test_loaded_from_yaml(tmp_path):
 
 
 def test_agent_refuses_to_run_with_an_unknown_step(tmp_path):
-    agent = Agent(_cfg(tmp_path, ["nope"]), resolver=fake_resolver())
-    problems, _ = agent.preflight()
+    probe = Probe(_cfg(tmp_path, ["nope"]), resolver=fake_resolver())
+    problems, _ = probe.preflight()
     assert any("unknown step 'nope'" in p for p in problems)
 
 
@@ -165,10 +165,10 @@ def test_agent_wires_the_list_and_report_shows_it(tmp_path, monkeypatch):
 
     monkeypatch.setattr("sys.stdin", None)
     cfg = _cfg(tmp_path, ["zap_active_scan"])
-    agent = Agent(cfg, resolver=fake_resolver())
-    assert agent.approval.request(ActionRequest(
+    probe = Probe(cfg, resolver=fake_resolver())
+    assert probe.approval.request(ActionRequest(
         "webapp", "staging.example.com", "attack", high_impact=True, permitted=True, step="zap_active_scan")) is True
-    agent.reporting.run([])
+    probe.reporting.run([])
     report = json.loads(report_file(tmp_path / "evidence").read_text())
     assert report["unattended_approvals"]["allowed"] == ["zap_active_scan"]
     assert [u["step"] for u in report["unattended_approvals"]["used"]] == ["zap_active_scan"]

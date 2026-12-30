@@ -1,4 +1,4 @@
-"""Webapp passive scan: the agent's crawler plus ZAP as an offline analyzer.
+"""Webapp passive scan: zhai-probe's crawler plus ZAP as an offline analyzer.
 
 ZAP is never run. ``subprocess.Popen`` is replaced by a fake that serves ZAP's
 JSON API on the port from the command line, imports the HAR file it is given,
@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
-from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.cli import Probe
 from zero_harm_ai_probe.components import WebAppComponent, web_crawl, zap_passive
 from zero_harm_ai_probe.components import webapp as webapp_module
 from zero_harm_ai_probe.components.base import Finding, PhaseSkipped
@@ -128,7 +128,7 @@ def site():
 
 
 class FakeZap:
-    """Behaves like ZAP's API as far as the agent can see."""
+    """Behaves like ZAP's API as far as zhai-probe can see."""
 
     instances: list[FakeZap] = []
 
@@ -558,7 +558,7 @@ def test_webapp_problems():
 def test_preflight_blocks_out_of_scope_start_url(tmp_path):
     cfg = make_config(tmp_path)
     cfg.webapp = WebAppScan(start_urls=[f"https://{OUTSIDE}/", "https://staging.example.com/"])
-    problems, _ = Agent(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]})).preflight()
+    problems, _ = Probe(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]})).preflight()
     assert any(OUTSIDE in p and "not in the authorized scope" in p for p in problems)
     assert not any("staging.example.com'" in p for p in problems)
 

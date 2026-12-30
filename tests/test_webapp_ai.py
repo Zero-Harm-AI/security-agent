@@ -1,7 +1,7 @@
 """Phase C AI surface checks in the webapp phase: C1 (garak) and C3 (MCP scan).
 
 garak and mcp-scanner are never run here. ``subprocess.run`` is replaced by
-fakes that behave like the real tools as far as the agent can see: the garak
+fakes that behave like the real tools as far as zhai-probe can see: the garak
 fake sends prompts to the relay URL it was configured with and writes a
 report; the mcp-scanner fake prints ``--raw`` JSON. The LLM endpoint and the
 MCP servers are small local HTTP servers on 127.0.0.1, reached through the
@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from tests._helpers import fake_resolver, make_config, make_deps, sequence_resolver
-from zero_harm_ai_probe.agent import Agent
+from zero_harm_ai_probe.cli import Probe
 from zero_harm_ai_probe.components import WebAppComponent, ai_llm, ai_mcp
 from zero_harm_ai_probe.components.base import PhaseSkipped
 from zero_harm_ai_probe.config import (
@@ -342,7 +342,7 @@ def test_preflight_blocks_out_of_scope_ai_endpoint(tmp_path):
     cfg = make_config(tmp_path)
     cfg.ai_surfaces = AISurfaces(llm_endpoints=[LLMEndpoint(name="x", url="https://api.openai.com/v1/chat")],
                                  mcp_servers=[MCPServer(name="m", url="http://10.0.5.20:9001/sse")])
-    problems, _ = Agent(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]})).preflight()
+    problems, _ = Probe(cfg, resolver=fake_resolver({DOMAIN: ["10.0.5.10"]})).preflight()
     assert any("api.openai.com" in p and "not in the authorized scope" in p for p in problems)
     assert not any("10.0.5.20" in p for p in problems)
 
@@ -536,7 +536,7 @@ def test_garak_endpoint_out_of_scope_aborts(tmp_path):
 
 
 def test_garak_api_key_stays_out_of_the_evidence(tmp_path, monkeypatch, llm_server):
-    """The key is read from the environment by garak; the agent never writes it."""
+    """The key is read from the environment by garak; zhai-probe never writes it."""
     monkeypatch.setattr(ai_llm.shutil, "which", _which("garak"))
     monkeypatch.setattr(ai_llm.subprocess, "run", FakeGarak())
     monkeypatch.setenv("LAB_KEY", "sk-live-should-not-appear")
@@ -854,7 +854,7 @@ def test_lab_config_loads_and_passes_preflight(tmp_path):
     assert [s.transport for s in cfg.ai_surfaces.mcp_servers] == ["streamable-http", "streamable-http"]
     assert cfg.ai_surfaces.llm_endpoints[0].request_template["messages"][0]["content"] == "$INPUT"
     cfg.reporting["evidence_dir"] = str(tmp_path / "evidence")
-    problems, _ = Agent(cfg, resolver=fake_resolver()).preflight()
+    problems, _ = Probe(cfg, resolver=fake_resolver()).preflight()
     assert not any("ai_surfaces" in p for p in problems)
 
 

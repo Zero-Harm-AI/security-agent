@@ -1,9 +1,9 @@
 # Unattended runs: pre-approved steps, reports and exit codes
 
-The agent does not schedule itself. Whoever deploys it (a DevOps or platform
+zhai-probe does not schedule itself. Whoever deploys it (a DevOps or platform
 engineer) decides when it runs and where the results go: cron, a CI pipeline,
 a Kubernetes CronJob, a ticketing or chat integration. That depends on each
-team's setup, so the agent leaves it to them and makes itself easy to run
+team's setup, so zhai-probe leaves it to them and makes itself easy to run
 unattended instead:
 
 - one command: `zhai-probe --config engagement.yaml`;
@@ -94,17 +94,17 @@ The run is refused before anything is sent if `unattended_approvals`:
 
 garak and promptfoo against an endpoint with `can_take_actions: true` are high
 impact too (IDs `garak_actions` and `promptfoo_actions`), but they always need
-a person. Every other high-impact step is bounded by things the agent controls:
+a person. Every other high-impact step is bounded by things zhai-probe controls:
 named endpoints, named accounts, a request budget, and a proxy that only
 reaches pinned, in-scope addresses. An LLM endpoint that can take actions acts
 through its own tools (sending mail, making payments, calling other systems).
-Those calls leave from the target, not from the agent, so the scope guard and
+Those calls leave from the target, not from zhai-probe, so the scope guard and
 the proxy cannot see or limit them, and a successful prompt injection could
 reach systems outside the engagement. Someone has to watch those runs.
 
 ## Comparing runs
 
-The agent does not compare a run with earlier ones or decide what is new.
+zhai-probe does not compare a run with earlier ones or decide what is new.
 That is left to whoever deploys it, with whatever they already use (a CI
 step, a script, a vulnerability management or ticketing tool). Each report
 has what they need to do it reliably.

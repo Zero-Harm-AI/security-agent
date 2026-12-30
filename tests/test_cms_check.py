@@ -638,7 +638,7 @@ def test_joomla_says_extensions_have_no_release_data(tmp_path, sites):
 
 
 def test_from_report_needs_update_cms_data(capsys):
-    from zero_harm_ai_probe.agent import main
+    from zero_harm_ai_probe.cli import main
     with pytest.raises(SystemExit):
         main(["--from-report", "r.json"])
     assert "--from-report needs --update-cms-data" in capsys.readouterr().err

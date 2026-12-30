@@ -13,10 +13,10 @@ those requests has to pass.
 ## How it works
 
 1. **Crawl.** The passive scan's crawl is reused when it ran in the same
-   phase; otherwise the agent crawls the start URLs the same way (GET only,
+   phase; otherwise zhai-probe crawls the start URLs the same way (GET only,
    in scope, pinned, rate-limited, see
    [`WEBAPP-PASSIVE-SCAN.md`](WEBAPP-PASSIVE-SCAN.md)).
-2. **Scoped proxy.** The agent starts a proxy on 127.0.0.1 with one *route*
+2. **Scoped proxy.** zhai-probe starts a proxy on 127.0.0.1 with one *route*
    per start-URL origin. Each origin gets a virtual name such as
    `sa-target-1.invalid`; the proxy forwards requests for that name to the
    origin's pinned address, with the real `Host` header and TLS name.

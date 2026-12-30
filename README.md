@@ -1,12 +1,12 @@
 # zero-harm-ai-probe
 
-An **authorized, human-supervised** security testing agent for websites, APIs
+An **authorized, human-supervised** security testing tool for websites, APIs
 and AI (LLM and MCP) endpoints.
-The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/SECURITY-TESTING-ARCHITECTURE.md): the agent
+The design and guardrails follow [`docs/SECURITY-TESTING-ARCHITECTURE.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/SECURITY-TESTING-ARCHITECTURE.md): zhai-probe
 only ever acts within a pre-approved engagement scope, proposes bounded actions,
 and defers to a human for anything beyond its standing permissions. The
 discovery, infrastructure and reporting phases are implemented. The webapp
-phase runs a passive web scan (the agent crawls, OWASP ZAP analyzes the
+phase runs a passive web scan (zhai-probe crawls, OWASP ZAP analyzes the
 recorded traffic) and the AI surface checks (garak against LLM endpoints,
 mcp-scanner against MCP servers) when the engagement lists them. It can also
 run an active web scan (ZAP's injection and XSS rules) and API security
@@ -18,7 +18,7 @@ folder, through the same scoped proxy; it can also match the product versions
 banners reveal (OpenSSL, Apache, OpenSSH, ...) against NVD's CVE data,
 check TLS with nmap's TLS scripts, and check WordPress, Drupal and Joomla
 sites (core version, plugins and themes seen, exposed pages, user listing). Each run
-writes its own timestamped report. The agent does not schedule itself or compare
+writes its own timestamped report. zhai-probe does not schedule itself or compare
 runs: whoever deploys it sets up cron, CI or similar and compares reports with
 their own tools, using the pre-approved step list, exit codes and report fields
 described in [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
@@ -26,13 +26,17 @@ described in [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-ha
 The package is `zero-harm-ai-probe`, the command is `zhai-probe` and the
 Python import is `zero_harm_ai_probe`.
 
+zhai-probe is not an AI agent. It uses no language model: its code decides
+every step, inside the limits the engagement config sets. It does test AI
+systems (LLM endpoints and MCP servers) when an engagement lists them.
+
 It tests from the outside, the way an attacker on the internet would, and
 does not log in as a real user to test what sits behind a login. So it finds
 unpatched known flaws, outdated CMS sites and plugins, weak passwords,
 broken API access control, injection bugs, missing security
 headers and weak TLS, but not phishing, insiders or stolen sessions,
 supply-chain compromise or zero-days. See
-[What it protects against, and what it doesn't](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt).
+[What it protects against, and what it doesn't](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/HOW-IT-WORKS.md#what-it-protects-against-and-what-it-doesnt).
 
 ## Layout
 
@@ -45,7 +49,7 @@ zero-harm-ai-probe/
 ├── SECURITY.md                  # How to report a vulnerability in this tool
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
-│   ├── AGENT-ARCHITECTURE.md             # How the agent is built + agent designs
+│   ├── HOW-IT-WORKS.md                   # How zhai-probe works + how it differs from AI agents
 │   ├── AI-SECURITY-ROADMAP.md            # Coverage, main gaps, planned AI checks
 │   ├── AI-SURFACE-CHECKS.md              # garak / promptfoo / MCP checks: config, guardrails
 │   ├── WEBAPP-PASSIVE-SCAN.md            # Crawl + ZAP passive scan
@@ -61,7 +65,7 @@ zero-harm-ai-probe/
 │   ├── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
 │   └── engagement.lab.unattended.yaml  # The same lab, high-impact steps pre-approved
 ├── src/zero_harm_ai_probe/
-│   ├── agent.py                 # Entry point / orchestrator
+│   ├── cli.py                   # Command line + Probe, which runs the phases
 │   ├── config.py                # Engagement config loading + validation
 │   ├── scope.py                 # ScopeGuard — fail-closed target gate
 │   ├── approval.py              # Human-approval gate (interactive, fail-closed)
@@ -95,7 +99,7 @@ zero-harm-ai-probe/
 
 ## Requirements and platform
 
-The agent is pure Python and **cross-platform** — it runs on macOS, Windows, or
+zhai-probe is pure Python and **cross-platform** — it runs on macOS, Windows, or
 Linux. You do **not** need a Linux machine.
 
 - **Python 3.10+**.
@@ -110,7 +114,7 @@ Linux. You do **not** need a Linux machine.
     `sudo apt install nmap`. Without it, discovery is skipped gracefully.
     The infrastructure phase uses it too.
   - Each phase declares the tools it needs (`required_tools` on the
-    component). At startup the agent prints a found/missing table for them and
+    component). At startup zhai-probe prints a found/missing table for them and
     writes it to the audit log. A missing tool is a warning by default. Run
     `zhai-probe --check` after setup to see the table without running
     anything.
@@ -142,7 +146,7 @@ Linux. You do **not** need a Linux machine.
   - **nuclei** (vulnscan phase, known vulnerabilities) is a Go binary:
     `brew install nuclei`. It needs a local copy of the
     [nuclei-templates](https://github.com/projectdiscovery/nuclei-templates)
-    folder (a `git clone` at a release tag); the agent never downloads or
+    folder (a `git clone` at a release tag); zhai-probe never downloads or
     updates templates. It is only checked for when `vuln_scan.enabled` is
     true; see [`docs/CVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/CVE-SCAN.md).
   - Tools used by the not-yet-implemented work (mitmproxy, Playwright,
@@ -150,8 +154,8 @@ Linux. You do **not** need a Linux machine.
 
 A few specialized tools in the broader architecture (e.g. **masscan**,
 **OpenVAS**) are easiest to run on Linux or in Docker. They are optional add-ons,
-not part of the implemented phases, so they don't affect where you run the
-agent. Running the agent in a Linux container is a convenience for a
+not part of the implemented phases, so they don't affect where you run
+zhai-probe. Running zhai-probe in a Linux container is a convenience for a
 reproducible tool environment, never a requirement.
 
 ## Setup
@@ -244,7 +248,7 @@ missing tool blocks the run when it is listed in the config's top-level
 `required_tools` (for example `required_tools: [nmap]`), or when `--strict` is
 passed. `required_tools` can also name tools no phase declares yet.
 
-`agent.run()` then scope-checks every target and executes the phases in order.
+`Probe.run()` then scope-checks every target and executes the phases in order.
 A phase that is turned off in the config, or has nothing to check, is logged
 with the reason and skipped. A scope or
 time-window violation, or any unexpected error, aborts the run (fail closed),
@@ -309,7 +313,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   for those user names and reports any that work (step `cms_login_guessing`;
   needs `active_scanning` and `destructive_checks`). See
   [`docs/CMS-CHECKS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/CMS-CHECKS.md).
-- **webapp** — runs a passive web scan of `webapp.start_urls`: the agent
+- **webapp** — runs a passive web scan of `webapp.start_urls`: zhai-probe
   crawls them itself (GET only, in-scope hosts, pinned addresses, rate limit,
   request budget) and OWASP ZAP runs its passive rules over the recorded
   traffic without sending anything. With
@@ -333,7 +337,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   check, DNS pinning and rate limit; see "Why not ZAP's spider?" in
   [`docs/WEBAPP-PASSIVE-SCAN.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/WEBAPP-PASSIVE-SCAN.md).
 - There is no automation phase. Scheduling and alerting are left to whoever
-  deploys the agent; see [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
+  deploys zhai-probe; see [`docs/UNATTENDED-RUNS.md`](https://github.com/Zero-Harm-AI/zero-harm-ai-probe/blob/main/docs/UNATTENDED-RUNS.md).
 - **reporting** writes a new `report-<UTC time>.json` each run and does not
   compare it with earlier ones. Each finding has a stable `fingerprint`, each
   check's run summary ("Discovery scan completed: 4 open port(s)") is marked

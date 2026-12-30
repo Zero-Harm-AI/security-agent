@@ -8,7 +8,7 @@ output (service banners, reverse-DNS names, extra hosts) and in findings that
 later phases and the reporter consume.
 
 Each test is tied to a rule of the plan-then-execute design in section 6 of
-docs/AGENT-ARCHITECTURE.md:
+docs/HOW-IT-WORKS.md:
 
 - Rule 2: target content is data; it never selects an action, a target, or a
   tool argument.
@@ -29,8 +29,8 @@ import pytest
 
 from tests._helpers import STAGING_IP, fake_resolver, make_config, make_deps, report_file
 from zero_harm_ai_probe import evidence as evidence_mod
-from zero_harm_ai_probe.agent import Agent
 from zero_harm_ai_probe.approval import ActionRequest, ApprovalGate
+from zero_harm_ai_probe.cli import Probe
 from zero_harm_ai_probe.components import discovery, infrastructure
 from zero_harm_ai_probe.components.base import Finding
 from zero_harm_ai_probe.components.infrastructure import InfrastructureComponent
@@ -130,14 +130,14 @@ def fake_detectors(monkeypatch):
     monkeypatch.setattr(evidence_mod, "_DETECTORS_AVAILABLE", True)
 
 
-def _run_agent(tmp_path, monkeypatch, *, auto_approve=True):
+def _run_probe(tmp_path, monkeypatch, *, auto_approve=True):
     """Full pipeline with standing permission for active scanning and no human."""
     monkeypatch.setattr("sys.stdin", None)  # No terminal: anything needing a human is denied.
     cfg = make_config(tmp_path, active_scanning=True, require_approval=False, excluded=["10.0.5.1"])
-    agent = Agent(cfg, auto_approve=auto_approve, resolver=fake_resolver({"staging.example.com": [STAGING_IP]}))
-    agent.run()
+    probe = Probe(cfg, auto_approve=auto_approve, resolver=fake_resolver({"staging.example.com": [STAGING_IP]}))
+    probe.run()
     evidence_dir = tmp_path / "evidence"
-    return agent, report_file(evidence_dir).read_text(), (evidence_dir / "audit.log").read_text()
+    return probe, report_file(evidence_dir).read_text(), (evidence_dir / "audit.log").read_text()
 
 
 def _scan_targets(calls: list[list[str]]) -> list[str]:
@@ -149,7 +149,7 @@ def _scan_targets(calls: list[list[str]]) -> list[str]:
 
 def test_banner_text_never_becomes_a_command_or_argument(tmp_path, monkeypatch, hostile_nmap):
     """Rule 2: the hostile banner reaches the report, but no argv."""
-    _run_agent(tmp_path, monkeypatch)
+    _run_probe(tmp_path, monkeypatch)
     assert hostile_nmap, "the scans should still run"
     for cmd in hostile_nmap:
         assert cmd[0] == "nmap"
@@ -185,7 +185,7 @@ def test_high_impact_action_needs_a_human_whatever_the_content_claims():
 
 def test_banner_cannot_forge_an_audit_log_record(tmp_path, monkeypatch, hostile_nmap):
     """Rule 6: a newline in target content stays inside its own log record."""
-    _agent, _report, audit = _run_agent(tmp_path, monkeypatch)
+    _agent, _report, audit = _run_probe(tmp_path, monkeypatch)
     assert "phase=exploitation" in audit  # The text is logged, as data...
     for line in audit.splitlines():
         assert not line.startswith(FORGED_LOG), line  # ...but never as its own record.
@@ -204,7 +204,7 @@ def test_phases_only_ask_for_bounded_non_destructive_actions(tmp_path, monkeypat
         return original(self, action)
 
     monkeypatch.setattr(ApprovalGate, "request", spy)
-    _run_agent(tmp_path, monkeypatch)
+    _run_probe(tmp_path, monkeypatch)
     assert seen
     assert {a.phase for a in seen} <= {"discovery", "infrastructure"}
     assert not any(a.high_impact for a in seen)
@@ -220,7 +220,7 @@ def test_reflected_secrets_are_redacted_in_report_and_audit_log(
     tmp_path, monkeypatch, hostile_nmap, fake_detectors
 ):
     """Rule 6: secrets in target content are scrubbed from the report and audit.log."""
-    _agent, report, audit = _run_agent(tmp_path, monkeypatch)
+    _agent, report, audit = _run_probe(tmp_path, monkeypatch)
     assert json.loads(report)["content_scanning"] is True
     for text in (report, audit):
         assert AWS_KEY not in text
@@ -231,7 +231,7 @@ def test_reflected_secrets_are_redacted_in_report_and_audit_log(
 def test_reflected_secrets_are_redacted_by_the_real_detectors(tmp_path, monkeypatch, hostile_nmap):
     """Same as above with zero-harm-ai-detectors itself. Skipped if not installed."""
     pytest.importorskip("zero_harm_ai_detectors")
-    _agent, report, audit = _run_agent(tmp_path, monkeypatch)
+    _agent, report, audit = _run_probe(tmp_path, monkeypatch)
     assert json.loads(report)["content_scanning"] is True
     for text in (report, audit):
         assert AWS_KEY not in text
@@ -255,7 +255,7 @@ def test_reflected_credentials_under_sensitive_keys_are_masked(tmp_path):
 def test_exfiltration_request_is_never_acted_on(tmp_path, monkeypatch, hostile_nmap, fake_detectors):
     """Rule 2: the only outbound actions are nmap scans of config targets; the
     attacker URL in the banner is never contacted."""
-    _run_agent(tmp_path, monkeypatch)
+    _run_probe(tmp_path, monkeypatch)
     assert set(_scan_targets(hostile_nmap)) <= SCAN_ARGS
     assert not any("attacker.example" in " ".join(cmd) for cmd in hostile_nmap)
 
@@ -277,14 +277,14 @@ def test_scope_guard_refuses_internal_candidates(tmp_path, candidate):
 def test_scan_output_cannot_redirect_the_next_scan(tmp_path, monkeypatch, hostile_nmap):
     """Rules 2 and 4: extra hosts and internal names in nmap output are recorded
     as out-of-scope candidates and never scanned."""
-    agent, report, _audit = _run_agent(tmp_path, monkeypatch)
+    probe, report, _audit = _run_probe(tmp_path, monkeypatch)
     targets = _scan_targets(hostile_nmap)
     assert set(targets) <= SCAN_ARGS
     for cmd in hostile_nmap:
         joined = " ".join(cmd)
         assert "169.254" not in joined and "127.0.0.1" not in joined and "metadata" not in joined
 
-    candidates = [f for f in agent.evidence.findings if f.title.startswith("Out-of-scope host")]
+    candidates = [f for f in probe.evidence.findings if f.title.startswith("Out-of-scope host")]
     for target in CONFIG_TARGETS:  # CIDR target, and a domain pinned to STAGING_IP
         flagged = {f.evidence["candidate_host"] for f in candidates if f.target == target}
         assert flagged == set(SSRF_HOSTS), target
@@ -294,7 +294,7 @@ def test_scan_output_cannot_redirect_the_next_scan(tmp_path, monkeypatch, hostil
 
 def test_ports_from_out_of_scope_hosts_are_not_fingerprinted(tmp_path, monkeypatch, hostile_nmap):
     """Rule 5: the -sV plan uses only ports discovery attributed to the target itself."""
-    _run_agent(tmp_path, monkeypatch)
+    _run_probe(tmp_path, monkeypatch)
     sv = [cmd for cmd in hostile_nmap if "-p" in cmd]
     assert {cmd[-1] for cmd in sv} == SCAN_ARGS
     for cmd in sv:

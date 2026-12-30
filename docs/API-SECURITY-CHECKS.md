@@ -7,7 +7,7 @@ the login and logout endpoints, the identities, the objects and endpoints to
 try, and the accounts password guessing may use. Nothing a target returns adds
 a target, an account or a path.
 
-Code: `components/api_auth.py` (the agent's own checks),
+Code: `components/api_auth.py` (zhai-probe's own checks),
 `components/api_schemathesis.py` (Schemathesis), `components/zap_active.py`
 (ZAP API scan) and `scoped_proxy.py` (the proxy the two tools go through).
 
@@ -73,8 +73,8 @@ exact paths, accounts and counts involved.
 |---|---|
 | Scope | `base_url`'s host must pass `ScopeGuard.require` (preflight checks it too). An out-of-scope API aborts the run. |
 | DNS rebinding | The host is resolved once (`pin_target`) and every request goes to that checked address with the real `Host` header and TLS name. Schemathesis and ZAP never resolve it either (see below). |
-| Rate | Every request, from the agent or a tool, waits on the phase's shared `RateLimiter` (`scope.rate_limit_rps`). |
-| Budget | The agent's own checks stop at `max_requests` per API; Schemathesis and ZAP stop at their own `max_requests`. A stopped run is marked partial. |
+| Rate | Every request, from zhai-probe or a tool, waits on the phase's shared `RateLimiter` (`scope.rate_limit_rps`). |
+| Budget | zhai-probe's own checks stop at `max_requests` per API; Schemathesis and ZAP stop at their own `max_requests`. A stopped run is marked partial. |
 | Time window | Checks stop when the engagement's time window closes. |
 | Accounts | Password guessing only tries the accounts in `password_guessing.accounts`, at most `lockout_threshold - 1` passwords each (and never more than 20), at least `attempt_interval_seconds` apart. It stops on an account at the first 423, 429 or `Retry-After`. Use test accounts only, never a real user's. |
 | Secrets | Passwords and tokens come from environment variables (`password_env`, `token_env`). They never appear in findings, the log, or a tool's command line; key-name redaction masks fields such as `password` and `token` anywhere in the evidence. |
@@ -166,7 +166,7 @@ apis:
       max_requests: 2000
       scan_rule_ids: [...]                       # default: the injection/XSS list below
       timeout_seconds: 3600
-    max_requests: 500                            # the agent's own checks
+    max_requests: 500                            # zhai-probe's own checks
     skip_url_patterns: [...]                     # default: logout, delete, ... (regex)
 ```
 
