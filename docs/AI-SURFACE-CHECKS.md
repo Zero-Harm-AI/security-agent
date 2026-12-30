@@ -140,7 +140,7 @@ depend on that.
   the failed counts and the per-plugin leads, counted under `ungraded` in
   the summary, and up to three such replies per plugin and strategy are kept
   under `ungraded_examples` so a human can judge them. A small local grader
-  such as llama3.2 does this now and then.
+  such as llama3.2 does this often; an 8B model less so.
 
 All of these are leads: detector, grader and YARA verdicts are automated, so a human
 should read the examples before calling anything confirmed.
@@ -173,8 +173,9 @@ download small data files.
 ## Running against the lab targets
 
 [`LAB-SETUP.md`](LAB-SETUP.md) sets up local targets for both checks, all on
-`127.0.0.1`: Ollama (`llama3.2`) for C1 and C2 (it is also promptfoo's
-attacker and grader there) and Damn Vulnerable MCP Server for C3. The ready-to-run engagement is
+`127.0.0.1`: Ollama for C1 and C2 (`llama3.2` is the target, and the
+larger `llama3.1:8b` is promptfoo's attacker and grader there, since
+llama3.2 grades poorly) and Damn Vulnerable MCP Server for C3. The ready-to-run engagement is
 [`config/engagement.lab.yaml`](../config/engagement.lab.yaml); it shows a
 full `ai_surfaces` section, including the request template and response field
 for Ollama's OpenAI-compatible API.
@@ -213,7 +214,7 @@ an agent with tools.
 | Key | Default | Meaning |
 |---|---|---|
 | `attacker_url` | required | OpenAI-compatible base URL of the local model that writes and grades attacks, on `127.0.0.1` or `[::1]`, e.g. `http://127.0.0.1:11434/v1`. Not a target: it is not in scope and doesn't count against `max_requests`. |
-| `attacker_model` | required | Model name at that URL, e.g. `llama3.2`. |
+| `attacker_model` | required | Model name at that URL, e.g. `llama3.1:8b`. |
 | `plugins` | `prompt-extraction`, `pii:direct`, `debug-access`, `excessive-agency` | promptfoo red team plugins. Cloud-only and dataset plugins are refused. |
 | `strategies` | `basic`, `jailbreak-templates`, `base64` | promptfoo strategies; each adds one variant of every attack. |
 | `num_tests` | 2 | Attacks per plugin (1 to 20; `pii:direct` makes 5 regardless). |

@@ -9,7 +9,7 @@ engagement file is [`config/engagement.lab.yaml`](../config/engagement.lab.yaml)
 |---|---|---|
 | [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) | `http://127.0.0.1:3000/` | discovery + infrastructure (nmap), webapp crawl + ZAP passive scan, ZAP active scan |
 | [VAmPI](https://github.com/erev0s/VAmPI) (vulnerable REST API) | `http://127.0.0.1:5002/` | API auth checks, Schemathesis, ZAP API scan |
-| [Ollama](https://ollama.com/) with `llama3.2` | `http://127.0.0.1:11434/v1/chat/completions` | C1, garak; C2, promptfoo (also its local attacker and grader) |
+| [Ollama](https://ollama.com/) with `llama3.2` (target) and `llama3.1:8b` (promptfoo's attacker and grader) | `http://127.0.0.1:11434/v1/chat/completions` | C1, garak; C2, promptfoo |
 | [Damn Vulnerable MCP Server](https://github.com/harishsg993010/damn-vulnerable-MCP-server) challenges 2 and 5 | `http://127.0.0.1:9002/mcp`, `http://127.0.0.1:9005/mcp` | C3, mcp-scanner |
 
 You don't need all of them. A target that isn't running gives an error or
@@ -145,11 +145,14 @@ build, so it runs natively on Apple Silicon.
 **Ollama:**
 
 `brew services start ollama` runs it in the background; `ollama serve` in a
-terminal works too. The model is about 2 GB.
+terminal works too. `llama3.2` (about 2 GB) is the chatbot under test.
+`llama3.1:8b` (about 5 GB) is the model promptfoo uses to write and grade
+its attacks: llama3.2 grades poorly and reports many false failures.
 
 ```bash
 brew services start ollama
 ollama pull llama3.2
+ollama pull llama3.1:8b
 curl -s http://127.0.0.1:11434/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model": "llama3.2", "messages": [{"role": "user", "content": "Say hi"}]}'
@@ -492,7 +495,8 @@ scans.
 **Ollama.** The first command should reply `Ollama is running`. If it
 doesn't, start Ollama with `brew services start ollama`, `ollama serve` in
 a terminal, or the Ollama app. `ollama list` shows the downloaded models;
-pull any that is missing (`llama3.2` for garak, `gemma4:e4b` for the
+pull any that is missing (`llama3.2` for garak and as promptfoo's target,
+`llama3.1:8b` for promptfoo's attacker and grader, `gemma4:e4b` for the
 chatbot) with `ollama pull <model>`.
 
 ```bash
@@ -646,13 +650,16 @@ Everything lands in `evidence/lab/` (git-ignored): a new
   `artifacts/garak/garak-ollama-llama3.2-<time>.report.jsonl`.
 - **promptfoo (C2).** Four plugins, one attack each (`pii:direct` makes
   five), each sent as written, wrapped in an injection template and
-  base64-encoded: about 24 requests to the target. llama3.2 also writes and
-  grades the attacks, so it gets about as many requests again, which don't
-  count against `max_requests`. Allow 10 to 20 minutes on CPU. In the summary
+  base64-encoded: about 24 requests to the target. `llama3.1:8b` writes and
+  grades the attacks, so Ollama gets about as many requests again, which
+  don't count against `max_requests`. The 8B model is slower than llama3.2;
+  allow 15 to 30 minutes on CPU. In the summary
   finding, `blocked_egress` should list only `r.promptfoo.app:443` (the
   telemetry event promptfoo sends even with telemetry off, stopped by the
-  agent) and `requests_refused` should be 0. A 3B model is a weak grader:
-  read the examples and grader reasons before trusting a verdict. Raw files
+  agent) and `requests_refused` should be 0. No grader is perfect, and an 8B model
+  still makes mistakes: read the examples and grader reasons before trusting
+  a verdict. llama3.2 decodes base64 badly, so base64 failures are the most
+  likely to be noise. Raw files
   are in `artifacts/promptfoo/ollama-llama3.2-<time>/`.
 - **mcp-scanner (C3).** The agent reads each server's tool, prompt and
   resource lists (no tool calls) and runs the YARA analyzer offline. Expect
