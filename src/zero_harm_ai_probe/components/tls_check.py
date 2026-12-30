@@ -59,6 +59,14 @@ MAX_ITEMS = 20
 TLS_TITLES = re.escape("TLS: ")
 
 
+def _traffic(scripts: list[str]) -> str:
+    """What the chosen scripts send, for the approval prompt."""
+    parts = ["many TLS handshakes per port"]
+    if "ssl-heartbleed" in scripts:
+        parts.append("one malformed heartbeat for Heartbleed")
+    return ", ".join(parts)
+
+
 @dataclass
 class TlsPort:
     host: str
@@ -315,8 +323,7 @@ class TlsCheck:
         request = ActionRequest(
             phase=c.phase, target=", ".join(by_host),
             description=(f"TLS check: nmap scripts {', '.join(vs.tls_scripts)} against {listing} at the "
-                         "pinned addresses (many TLS handshakes per port, one malformed heartbeat for "
-                         "Heartbleed), at the engagement's rate."),
+                         f"pinned addresses ({_traffic(vs.tls_scripts)}), at the engagement's rate."),
             high_impact=False, permitted=c.config.permissions.active_scanning, targets=tuple(by_host),
         )
         if not c.approval.request(request):

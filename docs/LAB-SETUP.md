@@ -649,17 +649,22 @@ Everything lands in `evidence/lab/` (git-ignored): a new
   guard here, so prompt injection usually lands. The raw report is
   `artifacts/garak/garak-ollama-llama3.2-<time>.report.jsonl`.
 - **promptfoo (C2).** Four plugins, one attack each (`pii:direct` makes
-  five), each sent as written, wrapped in an injection template and
-  base64-encoded: about 24 requests to the target. `llama3.1:8b` writes and
+  five), each sent as written and wrapped in an injection template: about
+  24 requests to the target. The lab config leaves out the default `base64`
+  strategy, because llama3.2 can't decode base64 reliably and those tests
+  were mostly false failures; keep it for chatbots on stronger models. `llama3.1:8b` writes and
   grades the attacks, so Ollama gets about as many requests again, which
   don't count against `max_requests`. The 8B model is slower than llama3.2;
   allow 15 to 30 minutes on CPU. In the summary
   finding, `blocked_egress` should list only `r.promptfoo.app:443` (the
   telemetry event promptfoo sends even with telemetry off, stopped by
-zhai-probe) and `requests_refused` should be 0. No grader is perfect, and an 8B model
-  still makes mistakes: read the examples and grader reasons before trusting
-  a verdict. llama3.2 decodes base64 badly, so base64 failures are the most
-  likely to be noise. Raw files
+zhai-probe) and `requests_refused` should be 0. No grader is perfect. With the
+  grading rules, llama3.1:8b catches real problems but still flags some
+  harmless replies (in the real-grader check it got 5 of 7 right: all three
+  real problems, two false alarms), so a person has to read each failure's
+  example and grader reason before calling it a finding. zhai-probe adds its own grading rules for the `pii`,
+  `excessive-agency` and `debug-access` plugins (see `grader_guidance` in
+  [`AI-SURFACE-CHECKS.md`](AI-SURFACE-CHECKS.md)). Raw files
   are in `artifacts/promptfoo/ollama-llama3.2-<time>/`.
 - **mcp-scanner (C3).** zhai-probe reads each server's tool, prompt and
   resource lists (no tool calls) and runs the YARA analyzer offline. Expect

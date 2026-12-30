@@ -542,7 +542,11 @@ class MCPScanCheck:
         )
         if not c.approval.request(request):
             c.logger.info("webapp: skipped MCP scan of %s (not approved)", server.name)
-            return findings
+            c.mark_incomplete(re.escape("MCP "), f"MCP scan of {server.name} not approved", target=host)
+            return findings + [Finding(
+                phase=c.phase, target=host, title=f"MCP scan of {server.name} not run: not approved",
+                confidence="inconclusive", evidence={"url": server.url},
+            )]
 
         headers = dict(server.headers)
         if server.bearer_token_env:

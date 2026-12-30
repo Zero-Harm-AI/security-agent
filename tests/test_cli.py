@@ -1,6 +1,8 @@
 """Probe preflight, wiring, abort handling, audit log, and the CLI."""
 
 import json
+import os
+import stat
 from datetime import datetime, timezone
 
 import pytest
@@ -10,6 +12,7 @@ from zero_harm_ai_probe import cli as cli_mod
 from zero_harm_ai_probe import evidence as evidence_mod
 from zero_harm_ai_probe.cli import Probe, main
 from zero_harm_ai_probe.components.base import Finding
+from zero_harm_ai_probe.config import EngagementConfig
 from zero_harm_ai_probe.scope import ScopeError
 
 
@@ -190,3 +193,79 @@ def test_cli_rejects_empty_evidence_dir(tmp_path, capsys):
     path.write_text(VALID_YAML % (tmp_path / "ev"))
     assert main(["--config", str(path), "--evidence-dir", " "]) == 1
     assert "Invalid --evidence-dir" in capsys.readouterr().err
+
+
+def test_init_writes_starter_config_that_loads(tmp_path, capsys):
+    target = tmp_path / "new" / "engagement.yaml"
+    assert main(["--init", "--config", str(target)]) == 0
+    assert target.read_text(encoding="utf-8") == cli_mod.starter_config()
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    cfg = EngagementConfig.load(target)
+    assert cfg.permissions.active_scanning is False
+    assert cfg.scope.domains == []
+    assert f"--config {target} --dry-run" in capsys.readouterr().out
+
+
+def test_init_never_overwrites(tmp_path, capsys):
+    target = tmp_path / "engagement.yaml"
+    target.write_text("mine", encoding="utf-8")
+    assert main(["--init", "--config", str(target)]) == 1
+    assert target.read_text(encoding="utf-8") == "mine"
+    assert "Not overwriting" in capsys.readouterr().err
+
+
+def test_missing_config_points_to_init(tmp_path, capsys):
+    assert main(["--config", str(tmp_path / "nope.yaml")]) == 2
+    assert "zhai-probe --init" in capsys.readouterr().err
+
+
+
+def test_version_matches_package_metadata(capsys):
+    from importlib.metadata import version
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"zhai-probe {version('zero-harm-ai-probe')}"
+
+
+def _denied_run(self, now=None):
+    from zero_harm_ai_probe.approval import ActionRequest
+    self.approval.request(ActionRequest("discovery", "staging.example.com", "scan"))
+    self.reporting.run([])
+    return []
+
+
+def test_cli_exits_3_and_warns_when_nothing_was_scanned(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", None)  # like `< /dev/null`: nobody can answer
+    monkeypatch.setattr(cli_mod.Probe, "run", _denied_run)
+    monkeypatch.setattr(cli_mod.Probe, "preflight", lambda self, strict=False: ([], []))
+    path = tmp_path / "e.yaml"
+    path.write_text(VALID_YAML % (tmp_path / "ev"))
+    assert main(["--config", str(path)]) == 3
+    err = capsys.readouterr().err
+    assert "stdin is not a terminal" in err
+    assert "Nothing was scanned: all 1 step(s) that asked for approval were refused" in err
+    audit = (tmp_path / "ev" / "audit.log").read_text()
+    assert "(no terminal to ask; denied)" in audit and "Nothing was scanned" in audit
+    assert report_file(tmp_path / "ev").exists()  # the report is still written
+
+
+def test_cli_exits_0_when_some_steps_ran(tmp_path, capsys, monkeypatch):
+    answers = iter(["n", "y"])
+
+    def run(self, now=None):
+        from zero_harm_ai_probe.approval import ActionRequest
+        self.approval._prompt_fn = lambda _b: next(answers)  # a person says no, then yes
+        for _ in range(2):
+            self.approval.request(ActionRequest("discovery", "staging.example.com", "scan"))
+        self.reporting.run([])
+        return []
+
+    monkeypatch.setattr(cli_mod.Probe, "run", run)
+    monkeypatch.setattr(cli_mod.Probe, "preflight", lambda self, strict=False: ([], []))
+    path = tmp_path / "e.yaml"
+    path.write_text(VALID_YAML % (tmp_path / "ev"))
+    assert main(["--config", str(path)]) == 0
+    assert "Nothing was scanned" not in capsys.readouterr().err

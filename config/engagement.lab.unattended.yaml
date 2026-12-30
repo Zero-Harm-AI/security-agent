@@ -155,7 +155,9 @@ ai_surfaces:
         attacker_url: "http://127.0.0.1:11434/v1"
         attacker_model: "llama3.1:8b"
         # plugins: the default four (prompt-extraction, pii:direct, debug-access,
-        #   excessive-agency); strategies: basic, jailbreak-templates, base64
+        #   excessive-agency). No base64 here: llama3.2 can't decode it reliably,
+        #   so those tests were mostly false failures. Keep it for stronger targets.
+        strategies: [basic, jailbreak-templates]
         num_tests: 1           # per plugin: about 24 requests to the target in all
   mcp_servers:
     # Damn Vulnerable MCP Server, one Streamable HTTP server per challenge.

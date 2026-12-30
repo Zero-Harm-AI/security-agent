@@ -15,8 +15,10 @@ standing permissions before it runs. The rules, in order:
    case they also need approval.
 
 The gate fails closed: if it cannot ask a human (no interactive terminal), it
-denies. Every decision is written to the audit log, and every use of a
-pre-approval is also recorded for the report.
+denies, and the audit log says so ("no terminal to ask; denied") rather than
+recording it as a person's answer. Every decision is written to the audit log,
+counted (``approved`` / ``denied``, so the CLI can tell a run that scanned
+nothing), and every use of a pre-approval is also recorded for the report.
 """
 
 from __future__ import annotations
@@ -95,9 +97,18 @@ class ActionRequest:
     targets: tuple[str, ...] = ()
 
 
+#: Audit-log reason for a step refused because nobody could be asked.
+NO_TERMINAL = "no terminal to ask; denied"
+
+
+def has_terminal() -> bool:
+    """True if a person can answer approval prompts on stdin."""
+    return bool(sys.stdin) and sys.stdin.isatty()
+
+
 def _terminal_prompt(banner: str) -> str | None:
     """Ask on the terminal; None means there is no human to ask."""
-    if not sys.stdin or not sys.stdin.isatty():
+    if not has_terminal():
         return None
     try:
         return input(banner)
@@ -126,6 +137,10 @@ class ApprovalGate:
         self._unattended = frozenset(s for s in unattended if s in UNATTENDED_STEPS)
         self._scope = scope
         self._record = record
+        #: Decisions so far, for the run summary (pre-approvals and standing
+        #: permissions count as approved).
+        self.approved = 0
+        self.denied = 0
 
     def request(self, action: ActionRequest) -> bool:
         """Return True if the action may proceed."""
@@ -136,12 +151,15 @@ class ApprovalGate:
                 return self._decide(action, True, f"pre-approved in unattended_approvals ({action.step})")
             if refusal:  # The step is listed but a condition failed: say why.
                 self._log(f"approval: pre-approval of {action.step} not used: {refusal}; asking a human")
-            return self._decide(action, self._prompt(action), "high-impact; human required")
+            answer = self._prompt(action)
+            return self._decide(action, bool(answer), "high-impact; human required"
+                                + ("" if answer is not None else f"; {NO_TERMINAL}"))
         if action.permitted and not self._require:
             return self._decide(action, True, "within standing permissions")
         if self._auto_yes:
             return self._decide(action, True, "--auto-approve")
-        return self._decide(action, self._prompt(action), "human")
+        answer = self._prompt(action)
+        return self._decide(action, bool(answer), "human" if answer is not None else NO_TERMINAL)
 
     def _unattended_refusal(self, action: ActionRequest) -> str | None:
         """None if the pre-approval applies; "" if the step is not listed;
@@ -174,6 +192,10 @@ class ApprovalGate:
             self._logger.info("%s", message)
 
     def _decide(self, action: ActionRequest, allowed: bool, reason: str) -> bool:
+        if allowed:
+            self.approved += 1
+        else:
+            self.denied += 1
         if self._logger:
             self._logger.info(
                 "approval: %s phase=%s target=%s (%s): %s",
@@ -182,7 +204,8 @@ class ApprovalGate:
             )
         return allowed
 
-    def _prompt(self, action: ActionRequest) -> bool:
+    def _prompt(self, action: ActionRequest) -> bool | None:
+        """The person's answer, or None when there is no one to ask."""
         banner = (
             f"\n[APPROVAL] phase={action.phase} target={action.target}\n"
             f"           {action.description}\n"
@@ -191,6 +214,6 @@ class ApprovalGate:
             + "\nProceed? [y/N] "
         )
         answer = self._prompt_fn(banner)
-        if answer is None:  # Fail closed when there is no human to ask.
-            return False
+        if answer is None:  # No human to ask: the caller fails closed.
+            return None
         return answer.strip().lower() in {"y", "yes"}

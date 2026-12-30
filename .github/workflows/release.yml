@@ -1,0 +1,118 @@
+name: Release
+
+# Publishes zero-harm-ai-probe to PyPI with trusted publishing (no tokens).
+#
+# 1. Bump the version in pyproject.toml and src/zero_harm_ai_probe/__init__.py,
+#    date the CHANGELOG.md entry, commit, then push a matching tag:
+#      git tag v0.1.0 && git push origin v0.1.0
+# 2. This workflow tests and builds the package, publishes it to TestPyPI,
+#    and installs it back from TestPyPI to check that it works.
+# 3. The PyPI job then waits for approval in the "pypi" environment
+#    (Settings > Environments > pypi > Required reviewers). Nothing reaches
+#    PyPI until a reviewer approves it in the Actions tab.
+#
+# "Run workflow" (workflow_dispatch) on a branch runs steps 1-2 only.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: python -m pip install -e ".[dev]" build twine
+      - run: ruff check .
+      - run: pytest -q
+      - name: Tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(python -c "import zero_harm_ai_probe as p; print(p.__version__)")
+          meta=$(python -c "from importlib.metadata import version; print(version('zero-harm-ai-probe'))")
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ] || [ "$meta" != "$tag" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match __version__ $version / pyproject $meta" >&2
+            exit 1
+          fi
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/zero-harm-ai-probe
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  testpypi-install:
+    needs: testpypi
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install from TestPyPI (dependencies from PyPI)
+        shell: bash
+        run: |
+          version=$(ls dist/*.whl | sed -E 's/.*-([0-9][^-]*)-py3.*/\1/')
+          for i in 1 2 3 4 5 6; do
+            python -m pip install --index-url https://test.pypi.org/simple/ \
+              --extra-index-url https://pypi.org/simple/ \
+              "zero-harm-ai-probe==$version" && break
+            sleep 30   # TestPyPI can take a moment to list a new upload
+          done
+          test "$(zhai-probe --version)" = "zhai-probe $version"
+      - name: Smoke test the installed command
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          zhai-probe --init --config smoke/engagement.yaml
+          zhai-probe --check
+
+  pypi:
+    needs: testpypi-install
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/zero-harm-ai-probe
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

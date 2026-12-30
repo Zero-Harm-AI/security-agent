@@ -257,3 +257,8 @@ def test_real_nmap_reads_the_certificate(tmp_path, tls_server):
     self_signed = by_title(findings, "TLS: self-signed certificate")
     assert self_signed.target == f"{DOMAIN}:{tls_server}" and self_signed.severity == "low"
     assert not any("Heartbleed" in f.title for f in findings)
+
+
+def test_prompt_mentions_the_heartbeat_only_with_ssl_heartbleed():
+    assert "heartbeat" not in tls_check._traffic(["ssl-cert", "ssl-enum-ciphers"])
+    assert "one malformed heartbeat for Heartbleed" in tls_check._traffic(["ssl-cert", "ssl-heartbleed"])

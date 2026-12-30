@@ -405,7 +405,10 @@ class ZapPassiveCheck:
         if not c.approval.request(request):
             c.logger.info("webapp: skipped the passive web scan of %s (not approved)", target)
             incomplete("not approved")
-            return []
+            return [Finding(
+                phase=c.phase, target=target, title="Passive web scan not run: not approved",
+                confidence="inconclusive", evidence={"start_urls": list(scan.start_urls)},
+            )]
         if shutil.which(scan.zap_command) is None:
             c.logger.warning("webapp: %s not found; recording inconclusive", scan.zap_command)
             incomplete("not run: ZAP unavailable")

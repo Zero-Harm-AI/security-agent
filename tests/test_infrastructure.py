@@ -98,7 +98,9 @@ def test_unapproved_scan_is_skipped(tmp_path, fake_nmap):
     deps = make_deps(cfg, auto_yes=False)  # no human => fail closed
     _seed_discovery(deps[4], "10.0.5.0/24", [22])
     findings = InfrastructureComponent(*deps).run(["10.0.5.0/24"])
-    assert findings == []
+    assert [f.title for f in findings] == ["Service detection not run: not approved"]
+    [entry] = deps[4].incomplete_checks
+    assert entry["reason"] == "Service detection not approved" and entry["target"] == "10.0.5.0/24"
     assert fake_nmap == []
 
 

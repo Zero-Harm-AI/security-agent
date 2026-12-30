@@ -491,7 +491,8 @@ def test_zap_missing_records_inconclusive_and_sends_nothing(tmp_path, site, zap)
 def test_crawl_needs_approval(tmp_path, site, zap):
     """No active_scanning and no human at the terminal: nothing is sent."""
     _, findings = _run(tmp_path, site, active_scanning=False, require_approval=True)
-    assert findings == [] and site.requests == [] and FakeZap.instances == []
+    assert [f.title for f in findings] == ["Passive web scan not run: not approved"]
+    assert site.requests == [] and FakeZap.instances == []
     prompts = []
     _run(tmp_path, site, active_scanning=False, require_approval=True,
          deps={"prompt": lambda banner: prompts.append(banner) or "y"})

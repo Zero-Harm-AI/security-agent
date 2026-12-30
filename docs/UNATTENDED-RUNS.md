@@ -170,6 +170,7 @@ jq -n --slurpfile a "$old" --slurpfile b "$new" '
 | 0 | The run completed. |
 | 1 | Refused by preflight (bad config, tool missing with `--strict`, outside the time window), or aborted on a scope or time-window error. |
 | 2 | Config file not found. |
+| 3 | Nothing was scanned: every step that asked for approval was refused, for example because stdin is not a terminal and nothing was pre-approved. The report is still written and lists each refused check as not run. |
 
 The exit code does not depend on what the run found; alert on findings by
 reading the report.

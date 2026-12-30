@@ -284,6 +284,8 @@ class NucleiRun:
 
 #: Titles of the per-vulnerability findings nuclei produces (see ``_group``).
 NUCLEI_TITLES = re.escape("nuclei ")
+#: Titles of the version check's per-product findings (for mark_incomplete).
+VERSION_TITLES = r".+: \d+ known CVE\(s\) for this version"
 
 
 def nuclei_incomplete_reason(run: NucleiRun, proxy: ScopedProxy, what: str) -> str | None:
@@ -633,6 +635,7 @@ class VersionCheck:
         self.c = component
         self.vs = vs
         self.targets = targets
+        self.headers_refused = False  # The header GETs were asked for and refused.
 
     def run(self) -> list[Finding]:
         c, vs = self.c, self.vs
@@ -677,6 +680,14 @@ class VersionCheck:
             host = endpoint_host(url)
             for name, value in values.items():
                 seen(host, cve_data.from_banner(value), f"{url} {name}: {value}"[:200])
+        if self.headers_refused:
+            c.mark_incomplete(VERSION_TITLES, f"{self.what}: Server headers not read (not approved)")
+            if not sightings:  # Nothing else to match: the check did not run at all.
+                hosts = ", ".join(dict.fromkeys(t.host for t in self.targets))
+                return findings + [Finding(
+                    phase=c.phase, target=hosts, title=f"{self.what} not run: not approved",
+                    confidence="inconclusive",
+                    evidence={"web_services": [t.url for t in self.targets]})]
 
         results: list[Finding] = []
         products_seen = []
@@ -713,6 +724,8 @@ class VersionCheck:
             "age_days": round(age, 1) if age is not None else None, "products": products_seen,
             "missing_cpe_files": data.missing, "headers_read": len(headers),
         }
+        if self.headers_refused:
+            evidence["headers_not_read"] = "not approved"
         stale = age is None or age > cve_data.STALE_DAYS
         if stale:
             evidence["stale_note"] = (f"CVE data is older than {cve_data.STALE_DAYS} days or undated; run "
@@ -738,6 +751,7 @@ class VersionCheck:
         )
         if not c.approval.request(request):
             c.logger.info("vulnscan: skipped reading Server headers (not approved)")
+            self.headers_refused = True
             return [], {}
         findings: list[Finding] = []
         out: dict[str, dict[str, str]] = {}

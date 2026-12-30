@@ -47,6 +47,7 @@ zero-harm-ai-probe/
 ├── NOTICE                       # Copyright and attribution notice
 ├── THIRD-PARTY-NOTICES.md       # MITRE ATLAS and OWASP data used for labels
 ├── SECURITY.md                  # How to report a vulnerability in this tool
+├── CHANGELOG.md                 # What changed in each release
 ├── docs/
 │   ├── SECURITY-TESTING-ARCHITECTURE.md  # Authorized testing workflow
 │   ├── HOW-IT-WORKS.md                   # How zhai-probe works + how it differs from AI agents
@@ -59,13 +60,14 @@ zero-harm-ai-probe/
 │   ├── CMS-CHECKS.md                     # WordPress, Drupal, Joomla: versions, plugins seen, exposed pages
 │   ├── UNATTENDED-RUNS.md                # Pre-approved high-impact steps, comparing reports, exit codes
 │   ├── SEVERITY.md                       # How each finding's severity is rated, and why
-│   └── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
+│   ├── LAB-SETUP.md                      # Local lab (Juice Shop, VAmPI, Ollama, DVMCP) for real-tool runs
+│   └── RELEASING.md                      # How a release reaches PyPI (maintainers)
 ├── config/
-│   ├── engagement.example.yaml  # Copy to engagement.yaml per engagement
 │   ├── engagement.lab.yaml      # Ready-to-run loopback lab engagement (docs/LAB-SETUP.md)
 │   └── engagement.lab.unattended.yaml  # The same lab, high-impact steps pre-approved
 ├── src/zero_harm_ai_probe/
 │   ├── cli.py                   # Command line + Probe, which runs the phases
+│   ├── templates/engagement.example.yaml  # Starter config that --init writes
 │   ├── config.py                # Engagement config loading + validation
 │   ├── scope.py                 # ScopeGuard — fail-closed target gate
 │   ├── approval.py              # Human-approval gate (interactive, fail-closed)
@@ -158,22 +160,40 @@ not part of the implemented phases, so they don't affect where you run
 zhai-probe. Running zhai-probe in a Linux container is a convenience for a
 reproducible tool environment, never a requirement.
 
-## Setup
+## Install
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pipx install zero-harm-ai-probe     # or: uv tool install zero-harm-ai-probe
+zhai-probe --check                  # which outside tools (nmap, ZAP, ...) are found
+```
+
+`pip install zero-harm-ai-probe` inside a virtual environment works too.
+This installs zhai-probe and its Python dependencies only. Install the
+outside tools each check needs yourself (see
+[Requirements and platform](#requirements-and-platform)); a missing tool
+makes that check inconclusive instead of failing the run.
+
+To work on zhai-probe itself, from a clone of this repository:
+
+```bash
+uv sync --extra dev                 # or: python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+uv run pytest -q
 ```
 
 ## Configure an engagement
 
 ```bash
-cp config/engagement.example.yaml config/engagement.yaml
-# Fill in authorization reference, scope, permissions, and approval settings.
+zhai-probe --init                   # writes a starter config/engagement.yaml
+# Fill in the authorization reference, scope, permissions and approval settings.
+zhai-probe --dry-run                # checks the config and scope, scans nothing
 ```
 
-`config/engagement.yaml` and any `evidence/` output are git-ignored and must not
-be committed.
+`--init` never overwrites an existing file; add `--config other.yaml` to
+write somewhere else. The file is created readable only by you, because a
+filled-in config names targets and can hold test-account passwords. The comments
+in the file explain the settings. In a clone of this repository,
+`config/engagement.yaml` and any `evidence/` output are git-ignored and must
+not be committed.
 
 ## Run
 

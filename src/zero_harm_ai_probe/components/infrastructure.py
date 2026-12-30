@@ -24,6 +24,7 @@ the summary finding's ``out_of_scope_hosts``; no service finding is recorded for
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -121,6 +122,14 @@ class InfrastructureComponent(Component):
                 )
                 if not self.approval.request(request):
                     self.logger.info("infrastructure: skipped %s (not approved)", target)
+                    self.mark_incomplete(re.escape("Service "), "Service detection not approved",
+                                         target=target)
+                    new.append(Finding(
+                        phase=self.phase, target=target,
+                        title="Service detection not run: not approved",
+                        confidence="inconclusive",
+                        evidence={"planned_command": cmd},
+                    ))
                     continue
 
                 if shutil.which("nmap") is None:

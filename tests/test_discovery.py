@@ -1,6 +1,7 @@
 """Discovery phase: command building, scope/approval gating, and nmap handling."""
 
 import logging
+import re
 import subprocess
 
 import pytest
@@ -76,8 +77,13 @@ def test_unapproved_active_scan_is_skipped(tmp_path, fake_nmap):
     cfg = make_config(tmp_path, active_scanning=False, require_approval=True)
     deps = make_deps(cfg, auto_yes=False)
     findings = DiscoveryComponent(*deps).run(["staging.example.com"])
-    assert findings == []
-    assert deps[4].findings == []
+    # The report says the scan did not run, rather than showing no open ports.
+    [finding] = findings
+    assert finding.title == "Discovery not run: not approved" and finding.confidence == "inconclusive"
+    assert deps[4].findings == findings
+    [entry] = deps[4].incomplete_checks
+    assert entry["target"] == "staging.example.com" and entry["reason"] == "Discovery scan not approved"
+    assert re.match(entry["titles"], "Open port 22/tcp (ssh)")
     assert fake_nmap == []
 
 
@@ -85,7 +91,7 @@ def test_scan_needs_approval_without_active_scanning_permission(tmp_path, fake_n
     # Regression: require_human_approval=false must not let an unpermitted scan through.
     cfg = make_config(tmp_path, active_scanning=False, require_approval=False)
     findings = DiscoveryComponent(*make_deps(cfg)).run(["staging.example.com"])
-    assert findings == [] and fake_nmap == []
+    assert [f.title for f in findings] == ["Discovery not run: not approved"] and fake_nmap == []
 
 
 def test_permitted_scan_runs_without_prompt(tmp_path, fake_nmap):

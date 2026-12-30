@@ -17,6 +17,7 @@ never the name (see ``build_command`` and ``ScopeGuard.pin``).
 from __future__ import annotations
 
 import ipaddress
+import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -216,6 +217,14 @@ class DiscoveryComponent(Component):
                 )
                 if not self.approval.request(request):
                     self.logger.info("discovery: skipped %s (not approved)", target)
+                    self.mark_incomplete(re.escape("Open port "), "Discovery scan not approved",
+                                         target=target)
+                    new.append(Finding(
+                        phase=self.phase, target=target,
+                        title="Discovery not run: not approved",
+                        confidence="inconclusive",
+                        evidence={"planned_command": cmd},
+                    ))
                     continue
 
                 if shutil.which("nmap") is None:

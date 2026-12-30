@@ -1,5 +1,5 @@
-# Example engagement configuration.
-# Copy to config/engagement.yaml and fill in per authorized engagement.
+# Starter engagement configuration, written by `zhai-probe --init`.
+# Fill it in for one authorized engagement.
 # zhai-probe refuses to run against anything not listed here.
 
 engagement:

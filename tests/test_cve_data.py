@@ -241,7 +241,9 @@ def test_version_check_uses_nmap_service_info_without_sending_anything(tmp_path)
 def test_headers_need_approval_and_can_be_turned_off(tmp_path, banner):
     findings = _run(tmp_path, urls=[banner.base + "/"], prompt=lambda b: None, active_scanning=False)
     assert banner.requests == []
-    assert by_title(findings, "Version check completed: 0").evidence["headers_read"] == 0
+    # Nothing else to match, so the check did not run: no "completed" summary.
+    [finding] = findings
+    assert finding.title == "Version check not run: not approved" and finding.confidence == "inconclusive"
     findings = _run(tmp_path, urls=[banner.base + "/"], fetch_headers=False)
     assert banner.requests == []
 
@@ -269,3 +271,17 @@ def test_version_check_config():
     assert any("cve_data must name" in p for p in problems)
     problems = vuln_scan_problems(VulnScan(enabled=True, nuclei=False), Permissions())
     assert any("turn on nuclei, version_check, tls_check or cms_check" in p for p in problems)
+
+
+def test_refused_headers_still_match_nmap_versions_but_say_so(tmp_path, banner):
+    services = [
+        Finding(phase="infrastructure", target="10.0.5.0/24", title="Service 10.0.5.7:443/tcp",
+                evidence={"host": "10.0.5.7", "port": 443, "protocol": "tcp", "service": "ssh",
+                          "product": "OpenSSH", "version": "8.9p1", "extrainfo": "OpenSSL/1.0.1f"}),
+    ]
+    findings = _run(tmp_path, findings=services, urls=[banner.base + "/"], prompt=lambda b: None,
+                    active_scanning=False)
+    assert banner.requests == []
+    assert by_title(findings, "OpenSSL 1.0.1f: 1 known CVE(s)")
+    summary = by_title(findings, "Version check completed")
+    assert summary.evidence["headers_not_read"] == "not approved"

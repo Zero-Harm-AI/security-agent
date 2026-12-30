@@ -61,8 +61,10 @@ def test_malformed_scope_entries_are_blocked(field, value):
 
 
 def test_example_config_loads(tmp_path):
-    from pathlib import Path
-    example = Path(__file__).resolve().parents[1] / "config" / "engagement.example.yaml"
+    from zero_harm_ai_probe.cli import starter_config
+
+    example = tmp_path / "engagement.yaml"
+    example.write_text(starter_config(), encoding="utf-8")
     cfg = EngagementConfig.load(example)
     assert cfg.permissions.active_scanning is False
 

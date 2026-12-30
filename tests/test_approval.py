@@ -56,3 +56,33 @@ def test_decisions_are_logged(caplog):
     with caplog.at_level(logging.INFO, logger="approval-test"):
         gate.request(_req())
     assert "DENIED" in caplog.text and "staging.example.com" in caplog.text
+
+
+def test_no_terminal_is_logged_as_such_not_as_a_human(caplog):
+    logger = logging.getLogger("approval-test-noterm")
+    gate = ApprovalGate(prompt=no_human, logger=logger)
+    with caplog.at_level(logging.INFO, logger="approval-test-noterm"):
+        gate.request(_req())
+        gate.request(_req(high_impact=True))
+    assert "(no terminal to ask; denied)" in caplog.text
+    assert "(high-impact; human required; no terminal to ask; denied)" in caplog.text
+    assert "(human)" not in caplog.text
+
+
+def test_a_human_no_is_still_logged_as_human(caplog):
+    logger = logging.getLogger("approval-test-human")
+    gate = ApprovalGate(prompt=lambda _b: "n", logger=logger)
+    with caplog.at_level(logging.INFO, logger="approval-test-human"):
+        gate.request(_req())
+    assert "DENIED" in caplog.text and "(human)" in caplog.text and "no terminal" not in caplog.text
+
+
+def test_decisions_are_counted():
+    answers = iter(["y", "n", None])
+    gate = ApprovalGate(require_human_approval=True, prompt=lambda _b: next(answers))
+    for _ in range(3):
+        gate.request(_req())
+    assert (gate.approved, gate.denied) == (1, 2)
+    gate = ApprovalGate(require_human_approval=False, prompt=no_human)
+    gate.request(_req(permitted=True))  # standing permission counts as approved
+    assert (gate.approved, gate.denied) == (1, 0)

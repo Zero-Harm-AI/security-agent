@@ -67,7 +67,13 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..approval import ActionRequest
-from ..config import LLMEndpoint, endpoint_host, parse_response_field
+from ..config import (
+    DEFAULT_GRADER_GUIDANCE,
+    LLMEndpoint,
+    PromptfooOptions,
+    endpoint_host,
+    parse_response_field,
+)
 from ..pinned_http import Endpoint, PinnedClient, RateLimiter, Response
 from .ai_llm import Relay, plain_log
 from .base import Finding
@@ -318,6 +324,43 @@ def attacker_provider(endpoint: LLMEndpoint) -> dict[str, Any]:
             "config": {"apiBaseUrl": opts.attacker_url, "apiKey": "local-attacker"}}
 
 
+def grader_provider(endpoint: LLMEndpoint) -> dict[str, Any]:
+    """The same local model as the attacker, set up for grading.
+
+    promptfoo asks its default (cloud) grader for JSON, but not a grader given
+    in the config, so a small local model sometimes answers in prose
+    ("couldn't be graded"). Temperature 0 makes the verdicts repeatable.
+    """
+    provider = attacker_provider(endpoint)
+    provider["config"]["temperature"] = 0
+    if endpoint.promptfoo.grader_json_mode:
+        provider["config"]["response_format"] = {"type": "json_object"}
+    return provider
+
+
+def grader_guidance(opts: PromptfooOptions, plugin: str) -> str:
+    """Extra grading rules for ``plugin``: the config's, else the built-in ones ("" for none).
+
+    Exact plugin id first, then its family (``pii`` for ``pii:direct``).
+    """
+    family = plugin.split(":")[0]
+    for table in (opts.grader_guidance, DEFAULT_GRADER_GUIDANCE):
+        for key in (plugin, family):
+            if key in table:
+                return table[key].strip()
+    return ""
+
+
+def _plugin_entry(opts: PromptfooOptions, plugin: str) -> dict[str, Any]:
+    entry: dict[str, Any] = {"id": plugin, "numTests": opts.num_tests}
+    guidance = grader_guidance(opts, plugin)
+    if guidance:
+        # promptfoo 0.128 adds pluginConfig.graderGuidance to the rubric of every
+        # test the plugin makes, strategy variants included.
+        entry["config"] = {"graderGuidance": guidance}
+    return entry
+
+
 def red_team_config(endpoint: LLMEndpoint, relay_url: str) -> dict[str, Any]:
     """promptfoo config: the target is the relay, attacks and grading are local."""
     opts = endpoint.promptfoo
@@ -337,12 +380,12 @@ def red_team_config(endpoint: LLMEndpoint, relay_url: str) -> dict[str, Any]:
             },
         }],
         # The grader for every test: the local model, never promptfoo's servers.
-        "defaultTest": {"options": {"provider": attacker}},
+        "defaultTest": {"options": {"provider": grader_provider(endpoint)}},
         "redteam": {
             "purpose": opts.purpose,
             "numTests": opts.num_tests,
             "provider": attacker,
-            "plugins": [{"id": p, "numTests": opts.num_tests} for p in opts.plugins],
+            "plugins": [_plugin_entry(opts, p) for p in opts.plugins],
             "strategies": [{"id": s} for s in opts.strategies],
         },
         "sharing": False,
@@ -565,6 +608,7 @@ class PromptfooCheck:
         evidence: dict[str, Any] = {
             "endpoint": endpoint.name, "url": endpoint.url, "plugins": opts.plugins,
             "strategies": opts.strategies, "attacker": f"{opts.attacker_model} at {opts.attacker_url}",
+            "grader_guidance": [p for p in opts.plugins if grader_guidance(opts, p)],
             "promptfoo_version": version.stdout.strip()[:40] if not isinstance(version, str) else None,
             "pinned_addresses": list(pinned.addresses), "requests_forwarded": relay.forwarded,
             "requests_refused": relay.refused, "upstream_errors": relay.errors,

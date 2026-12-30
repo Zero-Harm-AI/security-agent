@@ -16,6 +16,9 @@ command, exit codes, and a timestamped report per run
 - 0: the run completed
 - 1: refused by preflight, or aborted (scope or time window)
 - 2: config file not found
+- 3: nothing was scanned: every step that asked for approval was refused
+  (for example, no terminal to answer the prompts on). The report is still
+  written and lists each refused check as not run.
 
 ``--html`` adds a readable HTML page next to each report, and ``--html-from
 REPORT`` makes one from an existing report (exit 1 if a report could not be
@@ -28,12 +31,13 @@ import argparse
 import os
 import sys
 from datetime import datetime
+from importlib import resources
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import cms_data, cve_data
-from .approval import ApprovalGate
+from . import __version__, cms_data, cve_data
+from .approval import ApprovalGate, has_terminal
 from .audit import RedactingFilter, build_logger
 from .components import (
     DiscoveryComponent,
@@ -179,13 +183,34 @@ class Probe:
             self.reporting.run(targets)
         return findings
 
+    @property
+    def nothing_scanned(self) -> bool:
+        """True if steps asked for approval and every one was refused."""
+        return self.approval.denied > 0 and self.approval.approved == 0
+
+
+#: Printed (and logged) when a run's prompts cannot be answered.
+NO_TERMINAL_WARNING = (
+    "stdin is not a terminal, so zhai-probe cannot ask you to approve steps: every step that "
+    "needs approval will be refused. Run it in a terminal (without `< /dev/null`) to answer the "
+    "prompts, or pre-approve steps in the config."
+)
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Authorized security testing tool")
+    parser.add_argument("--version", action="version", version=f"zhai-probe {__version__}")
     parser.add_argument(
         "--config",
         default="config/engagement.yaml",
         help="Path to the engagement configuration file.",
+    )
+    parser.add_argument(
+        "--init",
+        action="store_true",
+        help="Write a starter engagement config to the --config path "
+             "(config/engagement.yaml by default), then exit. Refuses to overwrite "
+             "an existing file. Scans nothing.",
     )
     parser.add_argument(
         "--dry-run",
@@ -269,12 +294,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.from_report:
         parser.error("--from-report needs --update-cms-data")
 
+    if args.init:
+        return _init_config(args.config)
     if args.check:
         return _check_only(args.config, strict=args.strict)
 
     if not Path(args.config).exists():
         print(f"Config not found: {args.config}", file=sys.stderr)
-        print("Copy config/engagement.example.yaml and fill it in.", file=sys.stderr)
+        print("Run `zhai-probe --init` to create a starter config, then fill it in.",
+              file=sys.stderr)
         return 2
 
     try:
@@ -303,9 +331,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Preflight OK for engagement {config.name!r}.")
         return 0
 
+    if not has_terminal() and not args.auto_approve:
+        probe.logger.warning("approval: %s", NO_TERMINAL_WARNING)
+        print(f"Warning: {NO_TERMINAL_WARNING}", file=sys.stderr)
+
     exit_code = 0
     try:
         probe.run()
+        if probe.nothing_scanned:
+            message = (f"Nothing was scanned: all {probe.approval.denied} step(s) that asked for "
+                       "approval were refused. The report lists them as not run.")
+            probe.logger.error("run: %s", message)
+            print(message, file=sys.stderr)
+            exit_code = 3
     except ScopeError as exc:
         print(f"Aborting: {exc}", file=sys.stderr)
         exit_code = 1
@@ -332,6 +370,38 @@ def _print_report_location(probe: Probe, *, html: bool = False) -> None:
         except (OSError, ReportError) as exc:
             print(f"Warning: could not write the HTML report: {exc}", file=sys.stderr)
     print(f"Audit log: {report.parent / 'audit.log'}")
+
+
+def starter_config() -> str:
+    """The starter engagement config that ``--init`` writes."""
+    return (resources.files(__package__) / "templates" / "engagement.example.yaml").read_text(
+        encoding="utf-8"
+    )
+
+
+def _init_config(config_path: str) -> int:
+    """Write the starter config to ``config_path``; never overwrite a file.
+
+    The file is created readable by its owner only, since a filled-in config
+    names targets and can hold test-account passwords.
+    """
+    path = Path(config_path)
+    if path.exists():
+        print(f"Not overwriting {path}: it already exists.", file=sys.stderr)
+        return 1
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(starter_config())
+    except OSError as exc:
+        print(f"Could not write {path}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote a starter config to {path}.")
+    print("Fill in the authorization, scope and permissions, then check it with:")
+    flag = "" if config_path == "config/engagement.yaml" else f" --config {config_path}"
+    print(f"  zhai-probe{flag} --dry-run")
+    return 0
 
 
 def _html_from(reports: list[str]) -> int:

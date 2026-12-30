@@ -6,4 +6,4 @@ infrastructure, webapp, and reporting phases are implemented. Scheduled or
 unattended runs are set up by whoever deploys zhai-probe (cron, CI, ...).
 """
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"
