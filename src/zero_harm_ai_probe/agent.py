@@ -44,7 +44,6 @@ from .components import (
     WebAppComponent,
 )
 from .components.base import Finding
-from .components.leaked_credentials import preflight as leaked_credentials_preflight
 from .components.surface import SOURCE_LABELS
 from .components.webapp import surface_scope_problems
 from .config import ConfigError, EngagementConfig
@@ -136,9 +135,6 @@ class Agent:
                     f"surface_discovery: {SOURCE_LABELS[source]} will be sent these names: "
                     + ", ".join(sd.roots) + " (nothing else about the engagement)."
                 )
-        problems_leak, warnings_leak = leaked_credentials_preflight(self.config, os.environ)
-        problems.extend(problems_leak)
-        warnings.extend(warnings_leak)
 
         redact = self.config.reporting.get("redact_secrets", True)
         if redact and not detectors_available():

@@ -27,8 +27,8 @@ described in [`docs/UNATTENDED-RUNS.md`](docs/UNATTENDED-RUNS.md).
 
 It tests from the outside, the way an attacker on the internet would, and
 does not log in as a real user to test what sits behind a login. So it finds
-unpatched known flaws, outdated CMS sites and plugins, weak or leaked
-passwords, broken API access control, injection bugs, missing security
+unpatched known flaws, outdated CMS sites and plugins, weak passwords,
+broken API access control, injection bugs, missing security
 headers and weak TLS, but not phishing, insiders or stolen sessions,
 supply-chain compromise or zero-days. See
 [What it protects against, and what it doesn't](docs/AGENT-ARCHITECTURE.md#what-it-protects-against-and-what-it-doesnt).
@@ -252,12 +252,7 @@ passed to the tool (`nmap --exclude`) so they are never touched.
   asks Cert Spotter's certificate transparency search for names under each
   configured root and reports those not in scope as `inconclusive`
   suggestions. The target is never contacted, only the root names are sent,
-  and nothing it finds is scanned. When `leaked_credentials.enabled` is true
-  (off by default), the same phase checks passwords the engagement holds
-  against Have I Been Pwned's Pwned Passwords (only a 5-character hash prefix
-  is sent, or nothing with a self-hosted copy) and, with the client's written
-  OK and approval, looks up the organization's listed email addresses in
-  HIBP's breach data. See
+  and nothing it finds is scanned. See
   [`docs/ATTACK-SURFACE.md`](docs/ATTACK-SURFACE.md).
 - **discovery** — builds a conservative `nmap` command (no version detection
   unless `active_scanning` is enabled). A port scan is active scanning, so it

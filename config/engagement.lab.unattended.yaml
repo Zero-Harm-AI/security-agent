@@ -210,19 +210,6 @@ vuln_scan:
   # Latest releases of themes and Drupal modules: zhai-probe --update-cms-data lab/cms-data
   cms_data: "lab/cms-data"
 
-# Leaked passwords (docs/ATTACK-SURFACE.md#leaked-credentials): check the VAmPI
-# test accounts' passwords (VAMPI_*_PASSWORD) against Have I Been Pwned's Pwned
-# Passwords. Only the first 5 characters of each password's SHA-1 hash leave
-# the machine; no API key, no approval, nothing goes to a lab target. Expect a
-# confirmed "Password found in known data breaches" finding for each account
-# (pass1 and pass2 are common breached passwords). The email lookup
-# (hibp_breaches) is not used: it needs an email domain in scope, and this lab
-# scope is 127.0.0.1 only.
-leaked_credentials:
-  enabled: true
-  sources: [pwned_passwords]
-  check_api_identity_passwords: true
-
 require_human_approval: false
 
 # High-impact steps this lab run pre-approves (docs/UNATTENDED-RUNS.md). Each

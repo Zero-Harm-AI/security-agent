@@ -1049,165 +1049,6 @@ def surface_root_problem(root: str, scope: Scope) -> str | None:
     return None
 
 
-# --- Leaked-credential checks (roadmap E3, second part) -----------------------
-
-#: Have I Been Pwned services the leaked-credential checks can use:
-#: ``pwned_passwords`` is the online Pwned Passwords range API (k-anonymity:
-#: only the first 5 characters of a password's SHA-1 hash are sent),
-#: ``pwned_passwords_local`` reads a self-hosted copy of the same data from
-#: disk (nothing is sent), and ``hibp_breaches`` is the breached-account API,
-#: which is sent each email address in full and needs an API key.
-LEAK_SOURCES = ("pwned_passwords", "pwned_passwords_local", "hibp_breaches")
-#: Most passwords or email addresses one engagement may check.
-MAX_LEAK_ENTRIES = 100
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9.-]{1,253}$")
-
-
-@dataclass
-class LeakPassword:
-    """A password the engagement already holds, named by the variable it is in."""
-
-    #: Label used in findings; the password itself is never reported.
-    name: str
-    #: Environment variable holding the password.
-    env: str
-
-
-@dataclass
-class LeakEmail:
-    """An email address of the organization to look up in known breaches."""
-
-    #: Label used in finding titles (the address itself is redacted in reports).
-    name: str
-    address: str
-
-
-@dataclass
-class LeakedCredentials:
-    """Checks whether credentials of the organization appear in known data breaches.
-
-    Nothing here contacts the target. Passwords are checked against Pwned
-    Passwords (online by k-anonymity, or a self-hosted copy), and email
-    addresses are looked up with the Have I Been Pwned breached-account API.
-    Both are opt-in, and each needs its source listed in ``sources``.
-    """
-
-    enabled: bool = False
-    #: Services the engagement allows (from ``LEAK_SOURCES``).
-    sources: list[str] = field(default_factory=list)
-    #: Passwords to check, each read from an environment variable.
-    passwords: list[LeakPassword] = field(default_factory=list)
-    #: Also check the passwords of ``apis[].identities`` (their ``password_env``).
-    check_api_identity_passwords: bool = False
-    #: Email addresses to look up. Each domain must be a scope domain or a
-    #: parent of one, and not excluded.
-    emails: list[LeakEmail] = field(default_factory=list)
-    #: The client's written OK to send these addresses to Have I Been Pwned
-    #: (a ticket or contract clause). Required with ``hibp_breaches``.
-    email_lookup_authorization: str = ""
-    #: Environment variable holding the HIBP API key.
-    hibp_api_key_env: str = "HIBP_API_KEY"
-    #: Requests per minute the HIBP subscription allows (Pwned 1 is 10).
-    hibp_requests_per_minute: int = 10
-    #: Also report breaches HIBP has not verified (HIBP's default).
-    include_unverified: bool = True
-    #: Folder of a self-hosted Pwned Passwords copy for ``pwned_passwords_local``:
-    #: one ``<PREFIX>.txt`` file per 5-character SHA-1 prefix, as the
-    #: PwnedPasswordsDownloader writes with ``--single false``.
-    pwned_passwords_dir: str = ""
-    timeout_seconds: int = 30
-
-
-def email_domain(address: str) -> str:
-    return normalize_domain(address.rsplit("@", 1)[-1])
-
-
-def leaked_credentials_problems(lc: LeakedCredentials, scope: Scope, apis: list[Any]) -> list[str]:
-    """Problems in the ``leaked_credentials`` section that should block the run."""
-    if not lc.enabled:
-        return []
-    where = "leaked_credentials"
-    problems: list[str] = []
-    if not lc.sources:
-        problems.append(f"{where}.sources must list the services allowed to see the data "
-                        f"({', '.join(LEAK_SOURCES)}).")
-    for source in lc.sources:
-        if source not in LEAK_SOURCES:
-            problems.append(f"{where}.sources: {source!r} is not one of {', '.join(LEAK_SOURCES)}.")
-    if len(set(lc.sources)) != len(lc.sources):
-        problems.append(f"{where}.sources: a source is listed more than once.")
-    password_sources = [s for s in lc.sources if s.startswith("pwned_passwords")]
-    if len(password_sources) > 1:
-        problems.append(f"{where}.sources: list pwned_passwords or pwned_passwords_local, not both.")
-
-    names: set[str] = set()
-    for i, pw in enumerate(lc.passwords):
-        pw_where = f"{where}.passwords[{i}]"
-        if not _NAME_RE.match(pw.name):
-            problems.append(f"{pw_where}: name must be 1-64 letters, digits, '.', '_' or '-'.")
-        elif pw.name in names:
-            problems.append(f"{pw_where}: name {pw.name!r} is used twice.")
-        names.add(pw.name)
-        if not _ENV_RE.match(pw.env):
-            problems.append(f"{pw_where}: {pw.env!r} is not a valid environment variable name.")
-    if len(lc.passwords) > MAX_LEAK_ENTRIES:
-        problems.append(f"{where}.passwords: at most {MAX_LEAK_ENTRIES} entries.")
-    has_api_passwords = any(ident.password_env for api in apis for ident in api.identities)
-    if lc.check_api_identity_passwords and not has_api_passwords:
-        problems.append(f"{where}.check_api_identity_passwords: no apis[].identities entry has a "
-                        "password_env.")
-    wants_passwords = bool(lc.passwords) or lc.check_api_identity_passwords
-    if password_sources and not wants_passwords:
-        problems.append(f"{where}: {password_sources[0]} is listed but there are no passwords to check "
-                        "(passwords or check_api_identity_passwords).")
-    if wants_passwords and not password_sources:
-        problems.append(f"{where}: passwords are listed but no password source is "
-                        "(pwned_passwords or pwned_passwords_local).")
-    if "pwned_passwords_local" in lc.sources:
-        if not lc.pwned_passwords_dir:
-            problems.append(f"{where}.pwned_passwords_dir is required with pwned_passwords_local.")
-        elif not Path(lc.pwned_passwords_dir).is_dir():
-            problems.append(f"{where}.pwned_passwords_dir: {lc.pwned_passwords_dir!r} is not a folder.")
-
-    emails: set[str] = set()
-    names = set()
-    for i, entry in enumerate(lc.emails):
-        e_where = f"{where}.emails[{i}]"
-        if not _NAME_RE.match(entry.name):
-            problems.append(f"{e_where}: name must be 1-64 letters, digits, '.', '_' or '-'.")
-        elif entry.name in names:
-            problems.append(f"{e_where}: name {entry.name!r} is used twice.")
-        names.add(entry.name)
-        address = entry.address.strip().lower()
-        if not _EMAIL_RE.match(address):
-            problems.append(f"{e_where} ({entry.name}): not a valid email address.")
-            continue
-        if address in emails:
-            problems.append(f"{e_where} ({entry.name}): address is listed more than once.")
-        emails.add(address)
-        problem = surface_root_problem(email_domain(address), scope)
-        if problem:
-            problems.append(f"{e_where} ({entry.name}): domain {problem}")
-    if len(lc.emails) > MAX_LEAK_ENTRIES:
-        problems.append(f"{where}.emails: at most {MAX_LEAK_ENTRIES} entries.")
-    if "hibp_breaches" in lc.sources:
-        if not lc.emails:
-            problems.append(f"{where}: hibp_breaches is listed but emails is empty.")
-        if not lc.email_lookup_authorization.strip():
-            problems.append(f"{where}.email_lookup_authorization is required with hibp_breaches: the "
-                            "addresses are sent in full to Have I Been Pwned, so record the client's "
-                            "written OK (ticket or contract clause).")
-        if not _ENV_RE.match(lc.hibp_api_key_env):
-            problems.append(f"{where}.hibp_api_key_env must be an environment variable name.")
-        if not 1 <= lc.hibp_requests_per_minute <= 1000:
-            problems.append(f"{where}.hibp_requests_per_minute must be between 1 and 1000.")
-    elif lc.emails:
-        problems.append(f"{where}: emails are listed but hibp_breaches is not in sources.")
-    if not 5 <= lc.timeout_seconds <= 120:
-        problems.append(f"{where}.timeout_seconds must be between 5 and 120.")
-    return problems
-
-
 # --- Generic strict loader for the dataclass sections above --------------------
 
 
@@ -1556,7 +1397,6 @@ _ENGAGEMENT_KEYS = {"name", "authorized_by", "authorization_ref"}
 _TOP_LEVEL_KEYS = {
     "engagement", "scope", "permissions", "reporting", "require_human_approval", "required_tools",
     "ai_surfaces", "webapp", "apis", "unattended_approvals", "vuln_scan", "surface_discovery",
-    "leaked_credentials",
 }
 
 
@@ -1647,8 +1487,6 @@ class EngagementConfig:
     vuln_scan: VulnScan = field(default_factory=VulnScan)
     # Passive subdomain discovery from certificate transparency logs (suggestions only).
     surface_discovery: SurfaceDiscovery = field(default_factory=SurfaceDiscovery)
-    # Known-breach checks for the organization's passwords and email addresses.
-    leaked_credentials: LeakedCredentials = field(default_factory=LeakedCredentials)
 
     @classmethod
     def load(cls, path: str | Path) -> EngagementConfig:
@@ -1685,9 +1523,6 @@ class EngagementConfig:
             surface_discovery=load_dataclass(
                 SurfaceDiscovery, "surface_discovery", _section(data, "surface_discovery")
             ),
-            leaked_credentials=load_dataclass(
-                LeakedCredentials, "leaked_credentials", _section(data, "leaked_credentials")
-            ),
         )
 
     def validate(self) -> list[str]:
@@ -1722,7 +1557,6 @@ class EngagementConfig:
         problems.extend(api_problems(self.apis, self.permissions))
         problems.extend(vuln_scan_problems(self.vuln_scan, self.permissions))
         problems.extend(surface_discovery_problems(self.surface_discovery, self.scope))
-        problems.extend(leaked_credentials_problems(self.leaked_credentials, self.scope, self.apis))
         problems.extend(self._unattended_problems())
         return problems
 

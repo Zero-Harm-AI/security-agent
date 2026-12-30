@@ -1,9 +1,5 @@
 """Attack-surface discovery: subdomains from certificate transparency logs.
 
-The same phase also runs the leaked-credential checks (known-breach lookups
-for the organization's passwords and email addresses) when
-``leaked_credentials`` is enabled; see ``leaked_credentials.py``.
-
 Every publicly trusted TLS certificate is published in certificate
 transparency (CT) logs, so the names on them (``dev.example.com``,
 ``old-shop.example.com``) are public, and attackers read them to find forgotten
@@ -48,8 +44,6 @@ from typing import Any
 from ..config import SurfaceDiscovery, is_hostname, normalize_domain, surface_root_problem
 from ..scope import ScopeError
 from .base import Component, Finding
-from .leaked_credentials import Fetch as LeakFetch
-from .leaked_credentials import LeakedCredentialCheck
 
 CERTSPOTTER_HOST = "api.certspotter.com"
 CERTSPOTTER_URL = f"https://{CERTSPOTTER_HOST}/v1/issuances"
@@ -133,27 +127,19 @@ class SurfaceComponent(Component):
 
     def __init__(self, *args: Any, fetch: Fetch | None = None,
                  sleep: Callable[[float], None] | None = None,
-                 environ: dict[str, str] | None = None, leak_fetch: LeakFetch | None = None,
-                 **kwargs: Any) -> None:
+                 environ: dict[str, str] | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._fetch = fetch or _http_fetch
-        self._leak_fetch = leak_fetch
         self._sleep = sleep or time.sleep
         self._environ = os.environ if environ is None else environ
 
     def run(self, targets: list[str]) -> list[Finding]:
         sd = self.config.surface_discovery
-        lc = self.config.leaked_credentials
-        if not sd.enabled and not lc.enabled:
-            raise NotImplementedError(
-                "Attack-surface discovery: neither surface_discovery nor leaked_credentials is enabled.")
+        if not sd.enabled:
+            raise NotImplementedError("Attack-surface discovery: surface_discovery is not enabled.")
         findings: list[Finding] = []
-        if sd.enabled:
-            for root in sd.roots:
-                findings.extend(self._discover(sd, root))
-        if lc.enabled:
-            findings.extend(LeakedCredentialCheck(
-                self, fetch=self._leak_fetch, sleep=self._sleep, environ=self._environ).run())
+        for root in sd.roots:
+            findings.extend(self._discover(sd, root))
         for finding in findings:
             self.evidence.record(finding)
         return findings

@@ -60,8 +60,7 @@ real break-ins start. In short, a run can find:
 - Outdated or vulnerable WordPress, Drupal and Joomla sites, plugins and
   themes, exposed admin, installer and backup pages, and user names anyone
   can list.
-- Weak passwords on logins, and passwords or email addresses that already
-  appear in known breaches (Have I Been Pwned).
+- Weak passwords on logins.
 - Broken API login and access control: forged or never-expiring tokens, one
   user reading another user's data (BOLA), and normal users reaching admin
   functions.
@@ -174,9 +173,7 @@ from there (for example, the list of open ports).
 
 ### Before Phase 1: Surface (`components/surface.py`)
 
-**Goal:** find subdomains the engagement does not list yet, and suggest them;
-and find the organization's passwords and email addresses that are already in
-known data breaches.
+**Goal:** find subdomains the engagement does not list yet, and suggest them.
 
 **How:** only when `surface_discovery` is enabled. Asks Cert Spotter, a public
 certificate transparency search, which certificates name hosts under each
@@ -191,17 +188,6 @@ config is what allows it, and preflight warns which names the source will see.
 no port, so no phase ever scans it. Excluded names are dropped. A person
 decides what to add to `scope.domains` (see
 [`ATTACK-SURFACE.md`](ATTACK-SURFACE.md)).
-
-**Leaked credentials:** only when `leaked_credentials` is enabled. Passwords
-the engagement already holds are checked against Have I Been Pwned's Pwned
-Passwords: only the first 5 characters of each password's SHA-1 hash are sent
-(or nothing, with a self-hosted copy). A match is a *confirmed* finding named
-by label, never by the password. Email addresses the engagement lists are
-looked up with HIBP's breached-account API, which sees each address in full,
-so the engagement must record the client's written OK, preflight warns, and
-the lookup **asks first** through the approval gate. Each address found is a
-*lead* listing its breaches. The target is not contacted by either check (see
-[`ATTACK-SURFACE.md`](ATTACK-SURFACE.md#leaked-credentials)).
 
 ### Phase 1: Discovery (`components/discovery.py`)
 

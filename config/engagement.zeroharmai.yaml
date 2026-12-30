@@ -78,9 +78,6 @@ ai_surfaces:
 surface_discovery:
   enabled: false
 
-leaked_credentials:
-  enabled: false
-
 vuln_scan:
   enabled: true
   nuclei: false                 # no exploit-style CVE templates on the live site

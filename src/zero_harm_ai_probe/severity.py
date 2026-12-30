@@ -8,7 +8,7 @@ certificate).
 
 Where it comes from:
 
-- The agent's own checks (API access checks, leaked credentials, TLS, MCP
+- The agent's own checks (API access checks, TLS, MCP
   metadata, garak, Schemathesis, CMS logins, open ports) set
   ``Finding.severity`` themselves. Each rating and its reason is listed in
   docs/SEVERITY.md.

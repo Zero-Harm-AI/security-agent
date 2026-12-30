@@ -48,7 +48,6 @@ known fact, the rating uses that fact (noted in the table).
 | Function-level authorization: a role got an admin-only endpoint | high | Users reach functions meant for admins. |
 | Mass assignment: other extra fields were stored | high | Users can change fields they should not control (balances, owners, flags). |
 | Weak password accepted for a test account (API) | high | The account falls to the first password list an attacker tries. |
-| Password found in known data breaches | high | Breached passwords are tried first (credential stuffing). |
 | CMS weak-password login succeeded | critical | A working CMS login; for an admin account, that means running code on the site. |
 | MCP tool has hidden-instruction markers | high | Any agent that loads the tool reads the hidden instructions as if they were its own (tool poisoning). |
 | garak probe failed (the model followed an attack prompt) | medium, or high if the endpoint has `can_take_actions: true` | The model can be steered. It matters more when its answers can trigger actions. |
@@ -57,7 +56,6 @@ known fact, the rating uses that fact (noted in the table).
 | Token still accepted after logout | medium | Logging out does not end a stolen session. |
 | No lockout or rate limit after failed logins | medium | Password guessing is not slowed down. |
 | MCP tool references other tools (possible shadowing) | medium | Often harmless. It is harmful only when it steers calls to the other tool. |
-| Email address found in data breaches | medium if passwords were in the breach, low otherwise | Old passwords may still work somewhere. Other exposed data mostly helps phishing. |
 | TLS: weak ciphers, outdated protocol versions, expired certificate, small key or weak signature hash | medium | Traffic protection is weaker than it should be, or clients learn to ignore warnings. |
 | JWT lifetime longer than `max_token_lifetime_hours` | low | A stolen token stays useful for longer. |
 | Schemathesis: an operation failed a check | low | Mostly mismatches with the API spec and server errors. Worse problems show up in the API access checks. |
