@@ -5,7 +5,7 @@ All notable changes to zero-harm-ai-probe are listed here. Versions follow
 release (0.2, 0.3, ...) may change config or report fields, and this file
 says how.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-31)
 
 First public release.
 
