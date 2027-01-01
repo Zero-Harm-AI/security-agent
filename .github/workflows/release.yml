@@ -10,6 +10,10 @@ name: Release
 # 3. The PyPI job then waits for approval in the "pypi" environment
 #    (Settings > Environments > pypi > Required reviewers). Nothing reaches
 #    PyPI until a reviewer approves it in the Actions tab.
+# 4. Once PyPI has it, the github-release job creates the GitHub release page
+#    for the tag, with that version's CHANGELOG.md section as its notes and
+#    the built files attached. A tag whose version has no dated CHANGELOG.md
+#    section fails in the build job, before anything is published.
 #
 # "Run workflow" (workflow_dispatch) on a branch runs steps 1-2 only.
 
@@ -48,6 +52,38 @@ jobs:
         with:
           name: dist
           path: dist/
+          if-no-files-found: error
+      - name: Release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          heading=$(awk -v v="$version" '/^## / && $2 == v { print; exit }' CHANGELOG.md)
+          if [ -z "$heading" ]; then
+            echo "CHANGELOG.md has no '## $version' section" >&2
+            exit 1
+          fi
+          if printf '%s' "$heading" | grep -qi unreleased; then
+            echo "CHANGELOG.md still says '$heading'; date it before tagging" >&2
+            exit 1
+          fi
+          mkdir -p release-notes
+          # The section's lines up to the next "## " heading, without the
+          # heading itself and without blank lines at either end.
+          awk -v v="$version" '
+            /^## / { if (found) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' \
+            > release-notes/notes.md
+          if [ ! -s release-notes/notes.md ]; then
+            echo "CHANGELOG.md section for $version is empty" >&2
+            exit 1
+          fi
+          cat release-notes/notes.md
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release-notes
+          path: release-notes/
           if-no-files-found: error
 
   testpypi:
@@ -116,3 +152,42 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    # Runs only after the PyPI upload succeeded, so a release page never
+    # points at a version that is not on PyPI.
+    needs: pypi
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes/
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          # Versions like 0.2.0rc1, 0.2.0b1 or 0.2.0.dev1 are pre-releases.
+          prerelease=""
+          if printf '%s' "$version" | grep -Eq '(a|b|rc|\.dev)[0-9]+$'; then
+            prerelease="--prerelease"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # A re-run of this job: refresh the notes and files.
+            gh release edit "$tag" --notes-file release-notes/notes.md
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --verify-tag $prerelease \
+              --title "zero-harm-ai-probe $version" \
+              --notes-file release-notes/notes.md
+          fi

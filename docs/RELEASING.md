@@ -60,10 +60,19 @@ publisher.
    `--init` and `--check`.
 6. The `pypi` job then waits. Open the run in the **Actions** tab, check the
    TestPyPI page if you like, and choose **Review deployments > Approve**.
-7. After it is on PyPI, create a GitHub release from the tag with the
-   changelog entry as its notes.
+7. After the PyPI upload succeeds, the `github-release` job creates the
+   GitHub release page for the tag. Its notes are that version's section of
+   `CHANGELOG.md` (the lines under `## <version> (<date>)`, up to the next
+   `## ` heading), and the wheel and source archive are attached. Versions
+   such as `0.2.0rc1` are marked as pre-releases. If the PyPI job fails or is
+   rejected, no release page is created. Re-running the job updates the notes
+   and files of the existing page.
 
-To try steps 5 without releasing, use **Actions > Release > Run workflow**
+The build job already checks that `CHANGELOG.md` has a section for the
+tagged version and that its heading no longer says "(unreleased)", so a
+missing or undated entry stops the release before anything is published.
+
+To try step 5 without releasing, use **Actions > Release > Run workflow**
 on a branch. It publishes to TestPyPI only. A version can be uploaded to
 TestPyPI or PyPI only once, so bump the version (for example `0.1.1.dev1`)
 before trying again with changed code.
